@@ -39,6 +39,7 @@ def create_app():
     app.config.setdefault("REDO_CLAUDE_BIN", os.environ.get("REDO_CLAUDE_BIN", "claude"))
     app.config.setdefault("REDO_OLLAMA_URL", os.environ.get("REDO_OLLAMA_URL", "http://127.0.0.1:11434"))
     app.config.setdefault("REDO_LLM_TIMEOUT", app.config.get("REDO_CODEX_TIMEOUT", 900))
+    app.config.setdefault("WTF_CSRF_TIME_LIMIT", 8 * 60 * 60)
 
     db.init_app(app)
     csrf.init_app(app)
