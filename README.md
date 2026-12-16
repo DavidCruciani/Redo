@@ -1,51 +1,40 @@
-# P'tit Crolle
+# Redo
 
-<img title="MarkText logo" src="https://github.com/DavidCruciani/ptit-crolle/blob/main/doc/crolle.png?raw=true" alt="Alt text" width="388" data-align="center">
+Redo is a local workspace for organizing project tasks and running them with Codex, Claude Code, or Ollama. Each project has a **To-do list** and a **Chats** tab. Tasks show their creation date, current status, and linked chat.
 
-Flask application template
+## Run locally
 
-## What's in ?
-
-- Vuejs3
-
-- Blueprints
-
-- Flask-Login
-
-- Flask-SQLAlchemy for databases
-
-- Flask-WTF for forms
-
-- Flask-session for sessions
-
-- Some roles are already created
-
-## Installation
-
-**It is strongly recommended to use a virtual environment**
-
-If you want to know more about virtual environments, [python has you covered](https://docs.python.org/3/tutorial/venv.html)
+Create a Python virtual environment, install the dependencies, and start Redo.
 
 ```bash
+python3 -m venv env
+source env/bin/activate
 pip install -r requirements.txt
-python3 app.py -i                            ## Initialize db
+cp config.py.default config.py
+python app.py
 ```
 
-## Config
+Open [Redo on localhost](http://127.0.0.1:7009). If that port is in use, start with `REDO_PORT=7048 python app.py` and open [port 7048](http://127.0.0.1:7048). Redo creates an empty local workspace on first launch.
 
-Edit `config.py`
+Development mode enables Flask debug mode and the interactive debugger on localhost. Restart the server to pick up Python changes after any active Codex turns finish.
 
-- `SECRET_KEY`: Secret key for the app
+## Choose a provider
 
-- `FLASK_URL` : url for the instance
+Open **LLM settings** and choose a provider, model, and effort level for new chats and task runs. Effort choices come from the selected model when available. Choose **Provider default** to use the provider’s settings. Each chat keeps its provider, model, and effort for follow-ups.
 
-- `FLASK_PORT`: port for the instance
+- **Codex** uses the [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode). Sign in with `codex login`. Redo uses `codex` on your PATH or the executable specified by `REDO_CODEX_BIN`.
+- **Claude Code** uses the [Claude Code CLI](https://code.claude.com/docs/en/headless). Sign in with `claude auth login`. Redo uses `claude` on your PATH or the executable specified by `REDO_CLAUDE_BIN`.
+- **Ollama** uses the [Ollama chat API](https://docs.ollama.com/api/chat) for text conversations. Its installed models appear when you select Ollama. The default server URL is `http://127.0.0.1:11434`.
 
-## Launch
+## Run a task
 
-```bash
-./launch.sh -l
-```
+1. For Codex or Claude Code, create a project and use **Browse** next to **Local folder** to choose where the CLI should work.
+2. Add a task and choose **Run with** the selected provider. The task title and description start a new chat. Open its linked chat to send follow-ups.
+3. Redo moves a new task to **Ongoing** during the turn and to **Under review** when it succeeds. Set the task to **Closed** when your review is complete.
+
+After Codex or Claude Code changes files, open **Changed files** at the bottom of the chat and select a file to see its diff. Redo captures the before and after state of the project folder for each turn and saves the diffs with the chat. Git projects include tracked files and new files Git does not ignore.
+
+Run Redo as a single local process. Redo stores project tasks and chat history in SQLite. Codex uses its workspace-write sandbox, and Claude Code uses its `acceptEdits` permissions.
 
 ## Contributing
 

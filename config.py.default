@@ -1,12 +1,15 @@
+import os
+
+
 class Config:
-    SECRET_KEY = 'SECRET_KEY_ENV_VAR_SET'
+    SECRET_KEY = os.environ.get("REDO_SECRET_KEY")
     
     FLASK_URL = '127.0.0.1'
-    FLASK_PORT = 7009
+    FLASK_PORT = int(os.environ.get("REDO_PORT", "7009"))
 
 class DevelopmentConfig(Config):
     DEBUG = True
-    SQLALCHEMY_DATABASE_URI = "sqlite:///ptitcrolle.sqlite"
+    SQLALCHEMY_DATABASE_URI = os.environ.get("REDO_DATABASE_URI", "sqlite:///redo.sqlite")
     SESSION_TYPE = "sqlalchemy"
     SESSION_SQLALCHEMY_TABLE = "flask_sessions"
     

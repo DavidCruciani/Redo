@@ -1,0 +1,237 @@
+import subprocess
+import sys
+
+from app.chat_runner import _finish_turn, _run_turn
+
+
+def test_folder_browser_navigates_and_saves_a_local_directory(client, tmp_path):
+    child = tmp_path / "My project "
+    child.mkdir()
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / "notes.txt").write_text("Local notes")
+    (child / "src").mkdir()
+
+    response = client.get("/workspace/folders", query_string={"path": str(tmp_path)})
+    assert response.status_code == 200
+    directory = response.get_json()
+    assert directory["parent"] == str(tmp_path.parent)
+    assert directory["breadcrumbs"][-1]["path"] == str(tmp_path)
+    assert directory["folders"] == [{"name": child.name, "path": str(child)}]
+    assert client.get("/workspace/folders", query_string={"path": str(tmp_path / "notes.txt")}).status_code == 400
+
+    visible = client.get("/workspace/folders", query_string={"path": str(tmp_path), "hidden": "1"}).get_json()
+    assert [entry["name"] for entry in visible["folders"]] == [".hidden", child.name]
+    nested = client.get("/workspace/folders", query_string={"path": directory["folders"][0]["path"]}).get_json()
+    assert nested["parent"] == str(tmp_path)
+    assert nested["folders"] == [{"name": "src", "path": str(child / "src")}]
+
+    project = client.post("/workspace/projects", json={"name": "Project", "directory": nested["path"]})
+    assert project.status_code == 201
+    assert project.get_json()["directory"] == str(child)
+
+
+def test_task_run_reuses_its_chat_and_preserves_a_manual_close(app, client, monkeypatch, tmp_path):
+    app.config["REDO_CODEX_BIN"] = sys.executable
+    turns = []
+    monkeypatch.setattr("app.workspace.launch_turn", lambda *args: turns.append(args))
+    project = client.post("/workspace/projects", json={
+        "name": "Project", "directory": str(tmp_path),
+    }).get_json()
+    tasks_path = f"/workspace/projects/{project['id']}/tasks"
+    task = client.post(tasks_path, json={"title": "Write the README", "description": "Include setup instructions."}).get_json()
+    task_path = f"/workspace/tasks/{task['id']}"
+
+    first_run = client.post(task_path + "/run")
+    second_run = client.post(task_path + "/run")
+    assert first_run.status_code == 201
+    assert second_run.status_code == 200
+    chat_id = first_run.get_json()["id"]
+    assert second_run.get_json()["id"] == chat_id
+    assert len(turns) == 1
+    assert turns[0][2] == "Write the README\n\nInclude setup instructions."
+
+    state_url = f"/workspace?project={project['id']}"
+    assert client.get(state_url).get_json()["tasks"][0]["status"] == "ongoing"
+
+    with app.app_context():
+        _finish_turn(chat_id, task["id"], "created", "")
+
+    assert client.get(state_url).get_json()["tasks"][0]["status"] == "review"
+    assert client.post(f"/workspace/chats/{chat_id}/messages", json={"prompt": "Add usage examples."}).status_code == 202
+    client.patch(task_path, json={"status": "closed"})
+    with app.app_context():
+        _finish_turn(chat_id, task["id"], "review", "")
+    saved_task = client.get(state_url).get_json()["tasks"][0]
+    assert saved_task["chat_id"] == chat_id
+    assert saved_task["status"] == "closed"
+
+
+def run_turn_inline(app, monkeypatch):
+    # Execute the worker in this test's database transaction.
+    monkeypatch.setattr("app.workspace.launch_turn", lambda *args: _run_turn(app, *args))
+
+
+def set_provider(client, provider, efforts=None, **models):
+    settings = {
+        "provider": provider, "models": models, "ollama_url": "http://127.0.0.1:11434",
+    }
+    if efforts is not None:
+        settings["efforts"] = efforts
+    response = client.patch("/workspace/llm/settings", json=settings)
+    assert response.status_code == 200
+    return response.get_json()
+
+
+def test_ollama_task_keeps_model_and_history_after_default_changes(app, client, monkeypatch):
+    run_turn_inline(app, monkeypatch)
+    requests_sent = []
+
+    class OllamaReply:
+        ok = True
+        status_code = 200
+
+        def json(self):
+            return {"done": True, "message": {"role": "assistant", "content": "Ollama reply"}}
+
+    def post(url, **options):
+        requests_sent.append((url, options["json"]))
+        return OllamaReply()
+
+    monkeypatch.setattr("app.chat_runner.requests.post", post)
+    saved = set_provider(client, "ollama", efforts={"ollama": False}, ollama="example:local")
+    assert saved["efforts"]["ollama"] is False
+    project = client.post("/workspace/projects", json={"name": "Text tasks"}).get_json()
+    task = client.post(f"/workspace/projects/{project['id']}/tasks", json={"title": "Explain the design"}).get_json()
+    run = client.post(f"/workspace/tasks/{task['id']}/run")
+    assert run.status_code == 201
+    chat_url = f"/workspace/chats/{run.get_json()['id']}"
+    set_provider(client, "claude", ollama="different:local", claude="sonnet")
+
+    assert client.post(chat_url + "/messages", json={"prompt": "And the trade-offs?"}).status_code == 202
+    assert requests_sent[-1] == ("http://127.0.0.1:11434/api/chat", {
+        "model": "example:local", "stream": False, "think": False,
+        "messages": [
+            {"role": "user", "content": "Explain the design"},
+            {"role": "assistant", "content": "Ollama reply"},
+            {"role": "user", "content": "And the trade-offs?"},
+        ],
+    })
+    chat = client.get(chat_url).get_json()
+    assert (chat["provider"], chat["model"], chat["state"]) == ("ollama", "example:local", "idle")
+    assert chat["effort"] is False
+    assert chat["messages"][-1]["text"] == "Ollama reply"
+    assert client.get(f"/workspace?project={project['id']}").json["tasks"][0]["status"] == "review"
+
+
+def test_claude_code_resumes_its_session(app, client, monkeypatch, tmp_path):
+    run_turn_inline(app, monkeypatch)
+    cli = tmp_path / "claude-fixture"
+    cli.write_text(f"""#!{sys.executable}
+import json
+import sys
+
+session = "11111111-2222-4333-8444-555555555555"
+args = sys.argv[1:]
+assert "--print" in args and "--model=sonnet" in args and "--effort=high" in args
+prompt = sys.stdin.read()
+if prompt == "Second turn":
+    assert args[args.index("--resume") + 1] == session
+else:
+    assert prompt == "First turn" and "--resume" not in args
+print(json.dumps({{"type": "system", "subtype": "init", "session_id": session}}))
+print(json.dumps({{"type": "result", "subtype": "success", "session_id": session, "result": prompt + " answered"}}))
+""")
+    cli.chmod(0o700)
+    app.config["REDO_CLAUDE_BIN"] = str(cli)
+    set_provider(client, "claude", efforts={"claude": "high"}, claude="sonnet")
+    project = client.post("/workspace/projects", json={"name": "Claude project", "directory": str(tmp_path)}).get_json()
+    run = client.post(f"/workspace/projects/{project['id']}/chats", json={"prompt": "First turn"})
+    assert run.status_code == 201
+    chat_url = f"/workspace/chats/{run.get_json()['id']}"
+    assert client.post(chat_url + "/messages", json={"prompt": "Second turn"}).status_code == 202
+
+    chat = client.get(chat_url).get_json()
+    assert (chat["provider"], chat["model"], chat["state"]) == ("claude", "sonnet", "idle")
+    assert chat["effort"] == "high"
+    assert [message["text"] for message in chat["messages"] if message["role"] == "assistant"] == [
+        "First turn answered", "Second turn answered",
+    ]
+
+
+def test_codex_effort_is_passed_as_a_cli_config_override(app, client, monkeypatch, tmp_path):
+    run_turn_inline(app, monkeypatch)
+    cli = tmp_path / "codex-fixture"
+    cli.write_text(f"""#!{sys.executable}
+import json
+import sys
+
+args = sys.argv[1:]
+assert args[args.index("-c") + 1] == 'model_reasoning_effort="xhigh"'
+print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": "Done"}}}}))
+print(json.dumps({{"type": "turn.completed"}}))
+""")
+    cli.chmod(0o700)
+    app.config["REDO_CODEX_BIN"] = str(cli)
+    set_provider(client, "codex", efforts={"codex": "xhigh"})
+    project = client.post("/workspace/projects", json={"name": "Codex", "directory": str(tmp_path)}).get_json()
+    run = client.post(f"/workspace/projects/{project['id']}/chats", json={"prompt": "Run with effort"})
+    assert run.status_code == 201
+    chat = client.get(f"/workspace/chats/{run.json['id']}").json
+    assert chat["state"] == "idle"
+    assert chat["effort"] == "xhigh"
+    assert chat["messages"][-1]["text"] == "Done"
+
+
+def test_chat_saves_diffs_by_turn_without_attributing_preexisting_edits(app, client, monkeypatch, tmp_path):
+    run_turn_inline(app, monkeypatch)
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    source = project_dir / "source.txt"
+    source.write_text("original\nold answer\n")
+    (project_dir / "obsolete.txt").write_text("old file\n")
+    (project_dir / ".gitignore").write_text("ignored.txt\n")
+    subprocess.run(["git", "init"], cwd=project_dir, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=project_dir, check=True, capture_output=True)
+    source.write_text("preexisting edit\nold answer\n")
+
+    cli = tmp_path / "codex-fixture"
+    cli.write_text(f"""#!{sys.executable}
+import json
+from pathlib import Path
+import sys
+
+if sys.stdin.read() == "First turn":
+    Path("source.txt").write_text("preexisting edit\\nnew answer\\n")
+    Path("a new file.txt").write_text("new file\\n")
+    Path("obsolete.txt").unlink()
+    Path("ignored.txt").write_text("ignored\\n")
+else:
+    Path("source.txt").write_text("preexisting edit\\nsecond answer\\n")
+print(json.dumps({{"type": "turn.completed"}}))
+""")
+    cli.chmod(0o700)
+    app.config["REDO_CODEX_BIN"] = str(cli)
+    project = client.post("/workspace/projects", json={"name": "Diffs", "directory": str(project_dir)}).json
+    response = client.post(f"/workspace/projects/{project['id']}/chats", json={"prompt": "First turn"})
+    assert response.status_code == 201
+    url = f"/workspace/chats/{response.json['id']}"
+    first = client.get(url).json["change_sets"][0]
+    assert not first["limited"]
+    files = {file["path"]: file for file in first["files"]}
+    assert {path: file["kind"] for path, file in files.items()} == {
+        "a new file.txt": "added", "obsolete.txt": "deleted", "source.txt": "modified",
+    }
+    assert "patch" not in files["source.txt"]
+    patch_url = f"{url}/changes/{files['source.txt']['id']}"
+    patch = client.get(patch_url).json["patch"]
+    assert patch.endswith(" preexisting edit\n-old answer\n+new answer")
+    assert client.get(f"/workspace/chats/900/changes/{files['source.txt']['id']}").status_code == 404
+
+    response = client.post(url + "/messages", json={"prompt": "Second turn"})
+    assert response.status_code == 202
+    latest, earlier = client.get(url).json["change_sets"]
+    assert earlier["id"] == first["id"]
+    assert len(latest["files"]) == 1
+    second_patch = client.get(f"{url}/changes/{latest['files'][0]['id']}").json["patch"]
+    assert second_patch.endswith("-new answer\n+second answer")
+    assert client.get(patch_url).json["patch"] == patch

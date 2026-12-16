@@ -1,0 +1,609 @@
+const statuses = [
+    { id: 'created', label: 'Created' },
+    { id: 'ongoing', label: 'Ongoing' },
+    { id: 'review', label: 'Under review' },
+    { id: 'closed', label: 'Closed' },
+];
+const colors = [
+    { id: 'pine', label: 'Pine' },
+    { id: 'iris', label: 'Iris' },
+    { id: 'sand', label: 'Sand' },
+    { id: 'lake', label: 'Lake' },
+];
+const csrf = document.querySelector('meta[name="csrf-token"]').content;
+const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const datedYear = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const changeLabels = { added: 'Added', modified: 'Modified', deleted: 'Deleted' };
+
+function diffRows(patch) {
+    let before = 0;
+    let after = 0;
+    return patch ? patch.split('\n').map(text => {
+        const hunk = text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+        if (hunk) {
+            before = Number(hunk[1]);
+            after = Number(hunk[2]);
+            return { kind: 'hunk', text };
+        }
+        if (text.startsWith('+')) return { kind: 'add', after: after++, text };
+        if (text.startsWith('-')) return { kind: 'remove', before: before++, text };
+        if (text.startsWith(' ')) return { kind: 'context', before: before++, after: after++, text };
+        return { kind: 'note', text };
+    }) : [];
+}
+
+async function request(path = '', method = 'GET', body) {
+    const headers = { Accept: 'application/json' };
+    if (method !== 'GET') {
+        headers['Content-Type'] = 'application/json';
+        headers['X-CSRFToken'] = csrf;
+    }
+    const response = await fetch('/workspace' + path, {
+        method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let result;
+    try {
+        result = await response.json();
+    } catch {
+        throw new Error(response.status === 400 ? 'Reload Redo and try again.' : 'Redo could not load this request.');
+    }
+    if (!response.ok) throw new Error(result.error || 'Redo could not complete this request.');
+    return result;
+}
+
+Vue.createApp({
+    delimiters: ['[[', ']]'],
+    data() {
+        return {
+            statuses, colors, changeLabels, selectedChanges: null,
+            projects: [], project: null, tasks: [], chats: [], chat: null,
+            tab: 'tasks', chatBackTab: 'chats', query: '', filter: '',
+            loading: true, loadError: '', llm: null,
+            requestId: 0, navigationId: 0, timer: null, polling: false,
+            modal: null, folderBrowser: null, busy: false, sidebarOpen: false, runningTask: null,
+            reply: '', sending: false, toastMessage: '', toastError: false, toastTimer: null,
+        };
+    },
+    computed: {
+        defaultProvider() {
+            return this.llm?.provider || 'codex';
+        },
+        defaultProviderInfo() {
+            return this.llm?.providers.find(provider => provider.id === this.defaultProvider);
+        },
+        counts() {
+            const counts = Object.fromEntries(statuses.map(status => [status.id, 0]));
+            for (const task of this.tasks) counts[task.status]++;
+            return counts;
+        },
+        visibleTasks() {
+            const query = this.query.trim().toLowerCase();
+            return this.tasks.filter(task =>
+                (!this.filter || task.status === this.filter) &&
+                [task.title, task.description, task.chat_title].some(text => text?.toLowerCase().includes(query))
+            );
+        },
+        linkableChats() {
+            return this.chats.filter(item => !item.task_id || item.task_id === this.modal?.id);
+        },
+        reviewedChanges() {
+            const sets = this.chat?.change_sets || [];
+            return sets.find(set => set.id === this.selectedChanges) || sets[0];
+        },
+        effortOptions() {
+            const modal = this.modal;
+            if (modal?.type !== 'llm') return [];
+            const { provider, models } = modal.data;
+            if (provider === 'ollama') return modal.ollamaEffortOptions;
+            const selected = modal.modelOptions.find(model => models[provider]
+                ? model.id === models[provider]
+                : model.is_default);
+            return selected?.efforts ?? this.llm.providers.find(item => item.id === provider)?.efforts ?? [];
+        },
+        modalTitle() {
+            if (this.folderBrowser) return 'Choose a folder';
+            if (this.modal.type === 'project') {
+                if (this.modal.afterSave) return 'Set the project folder';
+                return this.modal.id ? 'Project settings' : 'New project';
+            }
+            if (this.modal.type === 'task') return this.modal.id ? 'Edit task' : 'Add task';
+            if (this.modal.type === 'llm') return 'LLM settings';
+            if (this.modal.type === 'diff') return 'File diff';
+            return this.modal.type === 'chat' ? 'New chat' : 'Search workspace';
+        },
+        searchResults() {
+            const query = this.modal?.query?.trim().toLowerCase() || '';
+            return [
+                ...this.tasks.map(task => ({ ...task, type: 'task' })),
+                ...this.chats.map(chat => ({ ...chat, type: 'chat' })),
+            ].filter(item => item.title.toLowerCase().includes(query) ||
+                item.description?.toLowerCase().includes(query)).slice(0, 10);
+        },
+    },
+    mounted() {
+        this.readLocation();
+        window.addEventListener('popstate', this.readLocation);
+        window.addEventListener('keydown', this.handleShortcut);
+        this.timer = window.setInterval(this.poll, 5000);
+    },
+    beforeUnmount() {
+        window.removeEventListener('popstate', this.readLocation);
+        window.removeEventListener('keydown', this.handleShortcut);
+        window.clearInterval(this.timer);
+        window.clearTimeout(this.toastTimer);
+    },
+    methods: {
+        providerLabel(id = this.defaultProvider) {
+            return this.llm?.providers.find(provider => provider.id === id)?.label || 'Codex';
+        },
+        effortLabel(value) {
+            if (typeof value === 'boolean') return value ? 'Thinking on' : 'Thinking off';
+            return value === 'xhigh' ? 'Extra high' : value.charAt(0).toUpperCase() + value.slice(1);
+        },
+        statusLabel(id) {
+            return statuses.find(status => status.id === id)?.label;
+        },
+        taskFor(id) {
+            return this.tasks.find(task => task.id === id);
+        },
+        formatDate(value) {
+            const date = new Date(value);
+            return (date.getFullYear() === new Date().getFullYear() ? shortDate : datedYear).format(date);
+        },
+        fullDate(value) {
+            return new Date(value).toLocaleString();
+        },
+        async refresh(id = this.project?.id) {
+            const requestId = ++this.requestId;
+            try {
+                const state = await request(id ? '?project=' + id : '');
+                if (requestId !== this.requestId) return false;
+                this.projects = state.projects;
+                this.project = state.project;
+                this.tasks = state.tasks;
+                this.chats = state.chats;
+                this.llm = state.llm;
+                this.loadError = '';
+                return true;
+            } catch (error) {
+                if (requestId === this.requestId) this.loadError = error.message;
+                return false;
+            } finally {
+                if (requestId === this.requestId) this.loading = false;
+            }
+        },
+        async readLocation() {
+            const params = new URLSearchParams(location.search);
+            const navigationId = ++this.navigationId;
+            this.loading = true;
+            this.chat = null;
+            this.filter = '';
+            this.query = '';
+            this.tab = params.get('view') === 'chats' ? 'chats' : 'tasks';
+            if (!await this.refresh(params.get('project')) || navigationId !== this.navigationId) return;
+            const chatId = Number(params.get('chat'));
+            if (this.chats.some(item => item.id === chatId)) await this.openChat(chatId, false);
+        },
+        writeLocation() {
+            const params = new URLSearchParams();
+            if (this.project) params.set('project', this.project.id);
+            if (this.tab === 'chats') params.set('view', 'chats');
+            if (this.chat) params.set('chat', this.chat.id);
+            const next = '/' + (params.size ? '?' + params : '');
+            if (next !== location.pathname + location.search) history.pushState(null, '', next);
+        },
+        async selectProject(id) {
+            const navigationId = ++this.navigationId;
+            this.loading = true;
+            this.sidebarOpen = false;
+            this.chat = null;
+            this.tab = 'tasks';
+            this.filter = '';
+            this.query = '';
+            if (await this.refresh(id) && navigationId === this.navigationId) {
+                this.writeLocation();
+                window.scrollTo(0, 0);
+            }
+        },
+        showTab(tab) {
+            this.navigationId++;
+            this.tab = tab;
+            this.chat = null;
+            this.reply = '';
+            this.sidebarOpen = false;
+            this.writeLocation();
+            window.scrollTo(0, 0);
+        },
+        async openChat(id, updateLocation = true) {
+            const navigationId = ++this.navigationId;
+            try {
+                const chat = await request('/chats/' + id);
+                if (navigationId !== this.navigationId) return;
+                this.chatBackTab = this.tab;
+                this.chat = chat;
+                this.selectedChanges = null;
+                this.reply = '';
+                this.sidebarOpen = false;
+                if (updateLocation) this.writeLocation();
+                window.scrollTo(0, 0);
+            } catch (error) {
+                if (navigationId === this.navigationId) this.notify(error.message, true);
+            }
+        },
+        async poll() {
+            if (this.polling || this.loading) return;
+            const chatId = this.chat?.id;
+            const navigationId = this.navigationId;
+            if (this.chat?.state !== 'running' && !this.chats.some(item => item.state === 'running')) return;
+            this.polling = true;
+            try {
+                if (this.chat?.state === 'running') {
+                    const state = await request('/chats/' + chatId);
+                    if (this.chat?.id !== chatId || navigationId !== this.navigationId) return;
+                    this.chat = state;
+                    if (state.state !== 'running') await this.refresh();
+                } else {
+                    await this.refresh();
+                }
+            } catch {
+                // Keep the open conversation visible while a temporary connection error clears.
+            } finally {
+                this.polling = false;
+            }
+        },
+        async changeStatus(task, event) {
+            const select = event.target;
+            const status = select.value;
+            select.disabled = true;
+            try {
+                const saved = await request('/tasks/' + task.id, 'PATCH', { status });
+                Object.assign(task, saved);
+            } catch (error) {
+                select.value = task.status;
+                this.notify(error.message, true);
+            } finally {
+                select.disabled = false;
+            }
+        },
+        openDiff(file) {
+            this.setModal({ type: 'diff', chatId: this.chat.id, files: this.reviewedChanges.files });
+            this.loadDiff(file);
+        },
+        async loadDiff(file) {
+            const modal = this.modal;
+            modal.file = file;
+            modal.rows = [];
+            modal.error = '';
+            modal.loading = true;
+            try {
+                const diff = await request('/chats/' + modal.chatId + '/changes/' + file.id);
+                if (this.modal === modal && modal.file.id === file.id) modal.rows = diffRows(diff.patch);
+            } catch (error) {
+                if (this.modal === modal && modal.file.id === file.id) modal.error = error.message;
+            } finally {
+                if (this.modal === modal && modal.file.id === file.id) modal.loading = false;
+            }
+        },
+        setModal(modal) {
+            this.modal = { error: '', ...modal };
+            if (!this.$refs.dialog.open) this.$refs.dialog.showModal();
+            this.$nextTick(() => this.$refs.dialog.querySelector('[data-focus]')?.focus());
+        },
+        dismissDialog() {
+            this.$refs.dialog.close();
+            this.modal = null;
+            this.folderBrowser = null;
+        },
+        closeDialog() {
+            if (!this.$refs.dialog.open) {
+                this.modal = null;
+                this.folderBrowser = null;
+            }
+        },
+        cancelDialog(event) {
+            if (this.busy || this.folderBrowser) event.preventDefault();
+            if (this.folderBrowser) this.closeFolderBrowser();
+        },
+        closeDialogPanel() {
+            if (this.folderBrowser) this.closeFolderBrowser();
+            else this.dismissDialog();
+        },
+        editProject(project = null, afterSave = null) {
+            this.setModal({
+                type: 'project', id: project?.id, afterSave,
+                data: project ? { ...project } : { name: '', description: '', directory: '', color: 'pine' },
+            });
+        },
+        openFolderBrowser() {
+            this.folderBrowser = { current: null, loading: false, error: '', requestId: 0, hidden: false };
+            this.loadFolder(this.modal.data.directory);
+        },
+        async loadFolder(path = '', focusList = true) {
+            const browser = this.folderBrowser;
+            const requestId = ++browser.requestId;
+            browser.loading = true;
+            browser.error = '';
+            browser.path = path;
+            const params = new URLSearchParams({ path, hidden: browser.hidden ? '1' : '0' });
+            try {
+                const directory = await request('/folders?' + params);
+                if (browser !== this.folderBrowser || requestId !== browser.requestId) return;
+                browser.current = directory;
+                browser.path = directory.path;
+            } catch (error) {
+                if (browser === this.folderBrowser && requestId === browser.requestId) browser.error = error.message;
+            } finally {
+                if (browser === this.folderBrowser && requestId === browser.requestId) {
+                    browser.loading = false;
+                    this.$nextTick(() => {
+                        const breadcrumbs = this.$refs.folderBreadcrumbs;
+                        if (breadcrumbs) breadcrumbs.scrollLeft = breadcrumbs.scrollWidth;
+                        if (focusList) this.$refs.folderList?.focus();
+                    });
+                }
+            }
+        },
+        useFolder() {
+            const directory = this.folderBrowser?.current;
+            if (!directory || this.folderBrowser.loading) return;
+            this.modal.data.directory = directory.path;
+            this.modal.error = '';
+            this.closeFolderBrowser();
+        },
+        closeFolderBrowser() {
+            this.folderBrowser = null;
+            this.$nextTick(() => this.$refs.browseFoldersButton?.focus());
+        },
+        editTask(task = null) {
+            this.setModal({
+                type: 'task', id: task?.id,
+                data: task ? { ...task } : { title: '', description: '', status: 'created', chat_id: null },
+            });
+        },
+        openSearch() {
+            this.setModal({ type: 'search', query: '' });
+        },
+        openLLMSettings() {
+            const { provider, models, efforts, ollama_url } = this.llm;
+            this.setModal({
+                type: 'llm', data: { provider, models: { ...models }, efforts: { ...efforts }, ollama_url },
+                modelOptions: [], modelNotice: '', modelError: '', modelRequest: 0,
+                loadingModels: false, customModel: false, ollamaEffortOptions: [],
+                effortError: '', effortRequest: 0, loadingEfforts: false,
+            });
+            this.refreshLLMModels();
+        },
+        invalidateModelCatalog() {
+            const modal = this.modal;
+            modal.modelRequest++;
+            modal.modelOptions = [];
+            modal.modelNotice = '';
+            modal.modelError = '';
+            modal.loadingModels = false;
+            this.invalidateOllamaEfforts();
+        },
+        changeModelProvider() {
+            this.invalidateModelCatalog();
+            this.modal.customModel = false;
+            this.modal.error = '';
+            this.refreshLLMModels();
+        },
+        changeLLMModel() {
+            const { provider, efforts } = this.modal.data;
+            efforts[provider] = null;
+            this.invalidateOllamaEfforts();
+            this.loadOllamaEfforts();
+        },
+        refreshLLMModels() {
+            this.loadProviderModels();
+            this.loadOllamaEfforts();
+        },
+        async loadProviderModels() {
+            const modal = this.modal;
+            if (modal.loadingModels) return;
+            const { provider, ollama_url } = modal.data;
+            if (provider === 'ollama' && !ollama_url) return;
+            const requestId = ++modal.modelRequest;
+            const isCurrent = () => this.modal === modal && modal.modelRequest === requestId;
+            modal.loadingModels = true;
+            modal.modelNotice = '';
+            modal.modelError = '';
+            try {
+                const { models, notice } = await request('/llm/models', 'POST', { provider, ollama_url });
+                if (!isCurrent()) return;
+                modal.modelOptions = models;
+                if (provider === 'ollama' && !modal.data.models.ollama && models.length === 1 && !modal.customModel) {
+                    modal.data.models.ollama = models[0].id;
+                    this.changeLLMModel();
+                } else if (provider !== 'ollama') {
+                    this.clearUnsupportedEffort();
+                }
+                modal.modelNotice = notice || (models.length
+                    ? `${models.length} model${models.length === 1 ? '' : 's'} available.`
+                    : 'No models found.');
+            } catch (error) {
+                if (isCurrent()) modal.modelError = error.message;
+            } finally {
+                if (isCurrent()) modal.loadingModels = false;
+            }
+        },
+        invalidateOllamaEfforts() {
+            const modal = this.modal;
+            modal.effortRequest++;
+            modal.ollamaEffortOptions = [];
+            modal.effortError = '';
+            modal.loadingEfforts = false;
+        },
+        async loadOllamaEfforts() {
+            const modal = this.modal;
+            const { provider, ollama_url, models } = modal.data;
+            if (provider !== 'ollama' || !ollama_url || !models.ollama || modal.loadingEfforts) return;
+            const requestId = ++modal.effortRequest;
+            const isCurrent = () => this.modal === modal && modal.effortRequest === requestId;
+            modal.loadingEfforts = true;
+            modal.effortError = '';
+            try {
+                const { efforts } = await request('/llm/ollama/efforts', 'POST', { ollama_url, model: models.ollama });
+                if (!isCurrent()) return;
+                modal.ollamaEffortOptions = efforts;
+                this.clearUnsupportedEffort();
+            } catch (error) {
+                if (isCurrent()) modal.effortError = error.message;
+            } finally {
+                if (isCurrent()) modal.loadingEfforts = false;
+            }
+        },
+        clearUnsupportedEffort() {
+            const { provider, efforts } = this.modal.data;
+            if (efforts[provider] != null && !this.effortOptions.includes(efforts[provider])) {
+                efforts[provider] = null;
+            }
+        },
+        async saveLLMSettings() {
+            if (this.busy) return;
+            const modal = this.modal;
+            this.busy = true;
+            try {
+                this.llm = await request('/llm/settings', 'PATCH', modal.data);
+                this.dismissDialog();
+                this.notify('LLM settings saved');
+            } catch (error) {
+                modal.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        openResult(item) {
+            if (item.type === 'task') {
+                this.editTask(item);
+            } else {
+                this.dismissDialog();
+                this.openChat(item.id);
+            }
+        },
+        handleShortcut(event) {
+            if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey || this.modal) return;
+            if (event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                this.openSearch();
+            } else if (event.key.toLowerCase() === 'j' && this.project) {
+                event.preventDefault();
+                this.startChat();
+            }
+        },
+        async saveProject() {
+            if (this.busy) return;
+            const modal = this.modal;
+            this.busy = true;
+            try {
+                const path = '/projects' + (modal.id ? '/' + modal.id : '');
+                const project = await request(path, modal.id ? 'PATCH' : 'POST', modal.data);
+                this.dismissDialog();
+                if (modal.id) await this.refresh(project.id);
+                else await this.selectProject(project.id);
+                if (modal.afterSave?.task) {
+                    await this.runTask(modal.afterSave.task);
+                } else if (modal.afterSave?.chat) {
+                    this.startChat();
+                } else {
+                    this.notify(modal.id ? 'Project updated' : 'Project created');
+                }
+            } catch (error) {
+                modal.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async saveTask() {
+            if (this.busy) return;
+            const modal = this.modal;
+            this.busy = true;
+            try {
+                const path = modal.id ? '/tasks/' + modal.id : '/projects/' + this.project.id + '/tasks';
+                await request(path, modal.id ? 'PATCH' : 'POST', modal.data);
+                this.dismissDialog();
+                if (!modal.id) {
+                    this.filter = '';
+                    this.query = '';
+                }
+                await this.refresh();
+                if (this.chat) this.chat = await request('/chats/' + this.chat.id);
+                this.notify(modal.id ? 'Task updated' : 'Task added');
+            } catch (error) {
+                if (this.modal === modal) modal.error = error.message;
+                else this.notify(error.message, true);
+            } finally {
+                this.busy = false;
+            }
+        },
+        async runTask(task) {
+            if (this.runningTask !== null) return;
+            if (this.defaultProvider !== 'ollama' && !this.project.directory) {
+                this.editProject(this.project, { task });
+                return;
+            }
+            this.runningTask = task.id;
+            const navigationId = this.navigationId;
+            try {
+                const chat = await request('/tasks/' + task.id + '/run', 'POST');
+                if (navigationId !== this.navigationId) return;
+                await this.refresh();
+                if (navigationId === this.navigationId) await this.openChat(chat.id);
+            } catch (error) {
+                this.notify(error.message, true);
+            } finally {
+                this.runningTask = null;
+            }
+        },
+        startChat() {
+            if (!this.project) return;
+            if (this.defaultProvider !== 'ollama' && !this.project.directory) {
+                this.editProject(this.project, { chat: true });
+                return;
+            }
+            this.setModal({ type: 'chat', data: { prompt: '' } });
+        },
+        async createChat() {
+            if (this.busy) return;
+            const modal = this.modal;
+            this.busy = true;
+            try {
+                const chat = await request('/projects/' + this.project.id + '/chats', 'POST', modal.data);
+                this.dismissDialog();
+                this.tab = 'chats';
+                await this.refresh();
+                await this.openChat(chat.id);
+            } catch (error) {
+                modal.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async sendMessage(retry = false) {
+            if (!this.chat || this.sending || this.chat.state === 'running') return;
+            if (!retry && !this.reply.trim()) return;
+            const id = this.chat.id;
+            this.sending = true;
+            try {
+                await request('/chats/' + id + '/messages', 'POST', retry ? { retry: true } : { prompt: this.reply });
+                if (this.chat?.id !== id) return;
+                if (!retry) this.reply = '';
+                const chat = await request('/chats/' + id);
+                if (this.chat?.id === id) {
+                    this.chat = chat;
+                    await this.refresh();
+                }
+            } catch (error) {
+                this.notify(error.message, true);
+            } finally {
+                this.sending = false;
+            }
+        },
+        notify(message, error = false) {
+            this.toastMessage = message;
+            this.toastError = error;
+            window.clearTimeout(this.toastTimer);
+            this.toastTimer = window.setTimeout(() => { this.toastMessage = ''; }, error ? 8000 : 3500);
+        },
+    },
+}).mount('#redo');

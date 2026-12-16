@@ -1,9 +1,11 @@
 from app import create_app, db
 import argparse
-from flask import render_template, request, Response, session
+from flask import render_template, request, Response
 import json
 import os
 from app.utils.init_db import create_admin
+from app.db_class.workspace import CodexChat
+from sqlalchemy import update
 
 
 parser = argparse.ArgumentParser()
@@ -35,5 +37,19 @@ elif args.delete_db:
     with app.app_context():
         db.drop_all()
 else:
-    app.run(host=app.config.get("FLASK_URL"), port=app.config.get("FLASK_PORT"))
+    with app.app_context():
+        db.create_all()
+        db.session.execute(
+            update(CodexChat).where(CodexChat.state == "running")
+            .values(state="failed", error="Redo restarted before this turn finished.")
+        )
+        db.session.commit()
+    host = app.config.get("FLASK_URL")
+    app.run(
+        host=host,
+        port=app.config.get("FLASK_PORT"),
+        debug=app.debug,
+        use_debugger=app.debug and host in ("127.0.0.1", "::1", "localhost"),
+        use_reloader=False,  # Keep the process running while Codex edits project files.
+    )
 

@@ -1,5 +1,6 @@
 from flask import Blueprint, render_template
 from flask import session
+from .workspace import require_local
 
 home_blueprint = Blueprint(
     'home',
@@ -10,7 +11,7 @@ home_blueprint = Blueprint(
 
 @home_blueprint.route("/")
 def home():
-    session['ui_version'] = 1  # to set the version to have on each template the good base_1 or 2.....
+    require_local()
     return render_template("home.html")
 
 @home_blueprint.route("/2")

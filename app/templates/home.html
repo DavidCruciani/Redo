@@ -1,84 +1,548 @@
-{% extends base_layout %}
-{% block content %}
-<div class="container mt-4" v-cloak>
-    <loading-bar :active="!page_is_loading"></loading-bar>
-    <div v-if="page_is_loading">
-        <h1>P'tit Crolle</h1>
-        <div class="card card-body">
-            <div class="d-flex w-100 justify-content-evenly">
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>Redo — Project workspace</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/redo.css') }}">
+    <script defer src="{{ url_for('static', filename='js/vue.global.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/redo.js') }}"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 24 24"><path d="M7 16h7a4 4 0 0 0 0-8H6m0 0 3-3M6 8l3 3m5 5-3-3m3 3-3 3"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="compose" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6m-9 2 1-4 7-7 3 3-7 7-4 1Z"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h7l5 5v13H6zM13 3v6h5M9 13h6m-6 4h6"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H10l-5 2v-5a7.5 7.5 0 0 1-2-4.5A7.5 7.5 0 0 1 10.5 4h3a7.5 7.5 0 0 1 7.5 7.5Z"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="M20 12H4m6-6-6 6 6 6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="m3 7 2 2 4-4m3 3h8M3 16l2 2 4-4m3 3h8"/></symbol>
+    <symbol id="created" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="2.6 3.2"/></symbol>
+    <symbol id="ongoing" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="review" viewBox="0 0 24 24"><path d="M2.5 12s3.4-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.4 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+    <symbol id="closed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m8.6 12 2.4 2.4 4.4-4.6"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="M12 2.5c0 5.2 4.3 9.5 9.5 9.5a9.5 9.5 0 0 0-9.5 9.5A9.5 9.5 0 0 0 2.5 12c5.2 0 9.5-4.3 9.5-9.5Z"/></symbol>
+    <symbol id="dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+</svg>
+
+<div id="redo" v-cloak>
+    <div class="shell">
+        <button v-if="sidebarOpen" class="sidebar-scrim" aria-label="Close sidebar" @click="sidebarOpen = false"></button>
+        <aside class="sidebar" :class="{ 'is-open': sidebarOpen }" aria-label="Workspace navigation">
+            <button type="button" class="brand" @click="showTab('tasks')">
+                <span class="brand-mark"><svg class="icon"><use href="#mark"></use></svg></span>
+                <span>Redo</span>
+            </button>
+            <div class="sidebar-actions">
+                <button class="new-chat" @click="startChat" :disabled="!project">
+                    <svg class="icon"><use href="#compose"></use></svg><span>New chat</span><kbd>⌘ J</kbd>
+                </button>
+                <button class="nav-search" @click="openSearch">
+                    <svg class="icon"><use href="#search"></use></svg><span>Search workspace</span><kbd>⌘ K</kbd>
+                </button>
+            </div>
+
+            <nav class="project-nav" aria-label="Projects and chats">
+                <div class="nav-heading">
+                    <span>Projects</span>
+                    <button class="icon-button" title="New project" aria-label="New project" @click="editProject()">
+                        <svg class="icon"><use href="#plus"></use></svg>
+                    </button>
+                </div>
+                <div v-for="item in projects" :key="item.id" class="project-group">
+                    <button class="project-link" :class="{ active: project?.id === item.id }"
+                            :aria-current="project?.id === item.id ? 'true' : null" @click="selectProject(item.id)">
+                        <span class="folder-icon" :data-color="item.color">
+                            <svg class="icon"><use href="#folder"></use></svg>
+                        </span>
+                        <span class="truncate">[[ item.name ]]</span>
+                        <svg class="icon project-caret"><use :href="project?.id === item.id ? '#down' : '#chevron'"></use></svg>
+                    </button>
+                    <div v-if="project?.id === item.id && chats.length" class="sidebar-chats">
+                        <button v-for="itemChat in chats.slice(0, 5)" :key="itemChat.id" class="sidebar-chat"
+                                :class="{ active: chat?.id === itemChat.id }" @click="openChat(itemChat.id)" :title="itemChat.title">
+                            <svg class="icon"><use href="#chat"></use></svg><span class="truncate">[[ itemChat.title ]]</span>
+                            <span v-if="itemChat.state === 'running'" class="connection-dot connected"></span>
+                        </button>
+                        <button v-if="chats.length > 5" class="sidebar-chat more-chats" @click="showTab('chats')">View all chats</button>
+                    </div>
+                </div>
+            </nav>
+
+            <div class="sidebar-footer">
+                <span class="local-icon"><svg class="icon"><use href="#terminal"></use></svg></span>
                 <div>
-                    Super website
+                    <strong>Local workspace</strong>
+                    <span v-if="defaultProviderInfo" class="connection">
+                        <i v-if="defaultProviderInfo.available !== null" class="connection-dot" :class="{ connected: defaultProviderInfo.available }"></i>
+                        [[ defaultProviderInfo.label ]][[ defaultProviderInfo.available === null ? '' : (defaultProviderInfo.available ? ' available' : ' unavailable') ]]
+                    </span>
                 </div>
             </div>
-            <div class="d-flex w-100 justify-content-center" style="margin-top: 750px;">
-                <pagination :current-page="current_page" :total-pages="total_pages" @change-page="handlePageChange">
-                </pagination>
-            </div>
+        </aside>
+
+        <div class="main">
+            <header class="topbar">
+                <div class="breadcrumbs">
+                    <button class="icon-button mobile-menu" aria-label="Open sidebar" @click="sidebarOpen = true">
+                        <svg class="icon"><use href="#menu"></use></svg>
+                    </button>
+                    <svg class="icon breadcrumb-folder"><use href="#folder"></use></svg>
+                    <span class="breadcrumb-root">Projects</span>
+                    <svg v-if="project" class="icon breadcrumb-arrow"><use href="#chevron"></use></svg>
+                    <button v-if="project" class="breadcrumb-project truncate" @click="showTab('tasks')">[[ project.name ]]</button>
+                </div>
+                <div class="topbar-actions">
+                    <button class="settings-button" aria-label="LLM settings" :disabled="!llm" @click="openLLMSettings">
+                        <svg class="icon"><use href="#spark"></use></svg><span>LLM settings</span>
+                    </button>
+                    <button v-if="project" class="settings-button" aria-label="Project settings" @click="editProject(project)">
+                        <svg class="icon"><use href="#sliders"></use></svg><span>Project settings</span>
+                    </button>
+                </div>
+            </header>
+
+            <main class="workspace" id="workspace">
+                <p v-if="loadError" class="error-banner" role="alert">[[ loadError ]] <button class="text-button" @click="refresh()">Retry</button></p>
+                <p v-if="loading && !project" class="loading-text">Loading workspace…</p>
+                <section v-else-if="!project" class="empty-state">
+                    <h1>Start a project</h1>
+                    <p>Create a project to organize tasks and chats.</p>
+                    <button class="primary-button" @click="editProject()"><svg class="icon"><use href="#plus"></use></svg>New project</button>
+                </section>
+
+                <template v-else-if="!chat">
+                    <section class="project-hero">
+                        <div class="hero-art" aria-hidden="true">
+                            <div class="orbit" v-for="ring in 15" :key="ring" :style="{ '--ring': ring }"></div>
+                            <span class="orbit-node node-top"></span><span class="orbit-node node-right"></span>
+                            <span class="orbit-node node-bottom"></span>
+                            <span class="hero-spark"><svg class="icon"><use href="#spark"></use></svg></span>
+                            <span class="hero-tile"><svg class="icon"><use href="#terminal"></use></svg></span>
+                        </div>
+                        <div class="hero-content">
+                            <span class="hero-icon"><svg class="icon"><use href="#folder"></use></svg></span>
+                            <h1>[[ project.name ]]</h1>
+                            <p v-if="project.description">[[ project.description ]]</p>
+                        </div>
+                    </section>
+                    <div class="project-tabs">
+                        <nav aria-label="Project views">
+                            <button :class="{ selected: tab === 'tasks' }" :aria-current="tab === 'tasks' ? 'page' : null" @click="showTab('tasks')">
+                                <svg class="icon"><use href="#list"></use></svg><span>To-do list</span><span class="tab-count">[[ tasks.length ]]</span>
+                            </button>
+                            <button :class="{ selected: tab === 'chats' }" :aria-current="tab === 'chats' ? 'page' : null" @click="showTab('chats')">
+                                <svg class="icon"><use href="#chat"></use></svg><span>Chats</span><span class="tab-count">[[ chats.length ]]</span>
+                            </button>
+                        </nav>
+                        <button v-if="tab === 'tasks'" class="primary-button" @click="editTask()">
+                            <svg class="icon"><use href="#plus"></use></svg><span>Add task</span>
+                        </button>
+                    </div>
+
+                    <section v-if="tab === 'tasks'" aria-label="To-do list">
+                        <div class="status-grid" aria-label="Filter by status">
+                            <button v-for="status in statuses" :key="status.id" class="status-card"
+                                    :class="{ 'is-filtered': filter === status.id }" :aria-pressed="filter === status.id"
+                                    @click="filter = filter === status.id ? '' : status.id">
+                                <span class="status-symbol" :data-status="status.id"><svg class="icon"><use :href="'#' + status.id"></use></svg></span>
+                                <span class="status-summary"><span>[[ status.label ]]</span><strong>[[ counts[status.id] ]]</strong></span>
+                            </button>
+                        </div>
+
+                        <div class="list-toolbar">
+                            <h2>[[ filter ? statusLabel(filter) + ' tasks' : 'All tasks' ]]</h2>
+                            <div class="list-tools">
+                                <label class="search-input">
+                                    <svg class="icon"><use href="#search"></use></svg>
+                                    <input ref="taskSearch" type="search" v-model="query" placeholder="Search tasks…" aria-label="Search tasks">
+                                </label>
+                                <label class="select-filter">
+                                    <svg class="icon"><use href="#sliders"></use></svg>
+                                    <select v-model="filter" aria-label="Filter tasks by status">
+                                        <option value="">All statuses</option>
+                                        <option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option>
+                                    </select>
+                                    <svg class="icon filter-caret"><use href="#down"></use></svg>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="table-wrap" v-if="visibleTasks.length">
+                            <table>
+                                <thead>
+                                    <tr><th scope="col">Task</th><th scope="col">Status</th><th scope="col">Linked chat</th><th scope="col">Created</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="task in visibleTasks" :key="task.id">
+                                        <td>
+                                            <div class="task-cell">
+                                                <span class="task-icon" :data-status="task.status"><svg class="icon"><use :href="'#' + task.status"></use></svg></span>
+                                                <div class="task-labels">
+                                                    <button class="task-title truncate" @click="editTask(task)" :title="task.title">[[ task.title ]]</button>
+                                                    <p v-if="task.description" class="truncate" :title="task.description">[[ task.description ]]</p>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <label class="status-pill" :data-status="task.status">
+                                                <span class="pill-dot"></span>
+                                                <select :value="task.status" :aria-label="'Status for ' + task.title" @change="changeStatus(task, $event)">
+                                                    <option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option>
+                                                </select>
+                                                <svg class="icon"><use href="#down"></use></svg>
+                                            </label>
+                                        </td>
+                                        <td>
+                                            <button v-if="task.chat_id" class="chat-link" @click="openChat(task.chat_id)" :title="task.chat_title">
+                                                <svg class="icon"><use href="#chat"></use></svg><span class="truncate">[[ task.chat_title ]]</span>
+                                            </button>
+                                            <button v-else class="run-button" @click="runTask(task)" :disabled="runningTask === task.id"
+                                                    :aria-label="'Run with ' + providerLabel() + ': ' + task.title">
+                                                <svg class="icon"><use href="#spark"></use></svg><span>Run with [[ providerLabel() ]]</span><svg class="icon run-arrow"><use href="#up-right"></use></svg>
+                                            </button>
+                                        </td>
+                                        <td class="table-date"><time :datetime="task.created_at" :title="fullDate(task.created_at)">[[ formatDate(task.created_at) ]]</time></td>
+                                        <td class="table-actions">
+                                            <button class="icon-button" :aria-label="'Edit ' + task.title" @click="editTask(task)">
+                                                <svg class="icon"><use href="#dots"></use></svg>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div v-else class="empty-state">
+                            <span class="empty-icon"><svg class="icon"><use href="#list"></use></svg></span>
+                            <h3>[[ tasks.length ? 'No matching tasks' : 'No tasks yet' ]]</h3>
+                            <p>[[ tasks.length ? 'Try another search or status.' : 'Add a task to plan your work and start a chat.' ]]</p>
+                            <button v-if="tasks.length" class="secondary-button" @click="query = ''; filter = ''">Clear filters</button>
+                            <button v-else class="primary-button" @click="editTask()">Add task</button>
+                        </div>
+                    </section>
+
+                    <section v-else aria-label="Project chats">
+                        <div class="list-toolbar chats-toolbar"><h2>Project chats</h2></div>
+                        <ul v-if="chats.length" class="chat-list">
+                            <li v-for="item in chats" :key="item.id">
+                                <button @click="openChat(item.id)">
+                                    <span class="chat-list-icon"><svg class="icon"><use href="#chat"></use></svg></span>
+                                    <span class="chat-list-label">
+                                        <strong class="truncate">[[ item.title ]]</strong>
+                                        <span v-if="item.task_id" class="truncate">[[ taskFor(item.task_id)?.title ]]</span>
+                                    </span>
+                                    <span v-if="taskFor(item.task_id)" class="status-pill static-pill" :data-status="taskFor(item.task_id).status">
+                                        <span class="pill-dot"></span>[[ statusLabel(taskFor(item.task_id).status) ]]
+                                    </span>
+                                    <time :datetime="item.updated_at">[[ formatDate(item.updated_at) ]]</time>
+                                    <svg class="icon"><use href="#chevron"></use></svg>
+                                </button>
+                            </li>
+                        </ul>
+                        <div v-else class="empty-state">
+                            <span class="empty-icon"><svg class="icon"><use href="#chat"></use></svg></span>
+                            <h3>No chats yet</h3>
+                            <p>Start a chat or run a task from your to-do list.</p>
+                            <button class="primary-button" @click="startChat">New chat</button>
+                        </div>
+                    </section>
+                </template>
+
+                <section v-else class="conversation" :aria-label="providerLabel(chat.provider) + ' conversation'">
+                    <button class="back-button" @click="showTab(chatBackTab)">
+                        <svg class="icon"><use href="#left"></use></svg>[[ chatBackTab === 'tasks' ? 'To-do list' : 'Project chats' ]]
+                    </button>
+                    <div class="conversation-heading">
+                        <span class="chat-list-icon"><svg class="icon"><use href="#chat"></use></svg></span>
+                        <div>
+                            <h1>[[ chat.title ]]</h1>
+                            <p v-if="chat.is_example">Example conversation</p>
+                            <p v-else>[[ providerLabel(chat.provider) ]][[ chat.model ? ' · ' + chat.model : '' ]]</p>
+                            <p v-if="chat.directory">[[ chat.directory ]]</p>
+                        </div>
+                    </div>
+                    <button v-if="taskFor(chat.task_id)" class="task-reference" @click="editTask(taskFor(chat.task_id))">
+                        <svg class="icon"><use href="#list"></use></svg>
+                        <span class="truncate">[[ taskFor(chat.task_id).title ]]</span>
+                        <span class="status-pill static-pill" :data-status="taskFor(chat.task_id).status">
+                            <span class="pill-dot"></span>[[ statusLabel(taskFor(chat.task_id).status) ]]
+                        </span>
+                        <svg class="icon reference-arrow"><use href="#up-right"></use></svg>
+                    </button>
+                    <div class="messages" role="log" aria-label="Chat messages">
+                        <article v-for="message in chat.messages" :key="message.id" class="message" :class="message.role">
+                            <span v-if="message.role === 'assistant'" class="message-icon"><svg class="icon"><use href="#spark"></use></svg></span>
+                            <div><strong>[[ message.role === 'assistant' ? providerLabel(chat.provider) : 'You' ]]</strong><p>[[ message.text ]]</p></div>
+                        </article>
+                        <p v-if="chat.state === 'running'" class="running-note" role="status"><span class="spinner"></span>[[ providerLabel(chat.provider) ]] is working…</p>
+                    </div>
+                    <div v-if="chat.error" class="error-banner run-error" role="alert">
+                        <strong>[[ providerLabel(chat.provider) ]] couldn’t finish this turn</strong><p>[[ chat.error ]]</p>
+                        <button class="secondary-button" :disabled="sending" @click="sendMessage(true)">Retry turn</button>
+                    </div>
+                    <section v-if="reviewedChanges" class="changed-files" aria-labelledby="changed-files-title">
+                        <div class="changed-files-heading">
+                            <h2 id="changed-files-title">
+                                <svg class="icon"><use href="#file"></use></svg>Changed files
+                                <span class="tab-count">[[ reviewedChanges.files.length ]]</span>
+                            </h2>
+                            <select v-if="chat.change_sets.length > 1" v-model="selectedChanges" aria-label="Change history">
+                                <option :value="null">Latest changes</option>
+                                <option v-for="set in chat.change_sets.slice(1)" :key="set.id" :value="set.id">[[ fullDate(set.created_at) ]]</option>
+                            </select>
+                        </div>
+                        <ul v-if="reviewedChanges.files.length" class="changed-file-list">
+                            <li v-for="file in reviewedChanges.files" :key="file.id">
+                                <button class="changed-file" :aria-label="'View diff for ' + file.path" @click="openDiff(file)">
+                                    <span class="changed-path truncate" :title="file.path">[[ file.path ]]</span>
+                                    <span class="file-kind" :data-kind="file.kind">[[ changeLabels[file.kind] ]]</span>
+                                    <span class="diff-counts">
+                                        <span v-if="file.added" class="diff-added">+[[ file.added ]]</span>
+                                        <span v-if="file.removed" class="diff-removed">−[[ file.removed ]]</span>
+                                    </span>
+                                    <svg class="icon"><use href="#chevron"></use></svg>
+                                </button>
+                            </li>
+                        </ul>
+                        <p v-if="reviewedChanges.limited" class="change-notice">File capture was incomplete for this turn.</p>
+                    </section>
+                    <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
+                        <textarea v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
+                                  :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
+                                  :disabled="chat.state === 'running'" @keydown.enter.exact.prevent="sendMessage()"></textarea>
+                        <button class="primary-button send-button" aria-label="Send message" type="submit"
+                                :disabled="!reply.trim() || sending || chat.state === 'running'">
+                            <svg class="icon"><use href="#send"></use></svg>
+                        </button>
+                    </form>
+                </section>
+            </main>
         </div>
     </div>
+
+    <dialog ref="dialog" class="dialog"
+            :class="{ 'folder-dialog': folderBrowser, 'task-create-dialog': modal?.type === 'task' && !modal.id, 'diff-dialog': modal?.type === 'diff' }"
+            aria-labelledby="redo-dialog-title" @close="closeDialog" @cancel="cancelDialog">
+        <template v-if="modal">
+            <div class="dialog-heading">
+                <h2 id="redo-dialog-title">[[ modalTitle ]]</h2>
+                <button class="icon-button" :aria-label="folderBrowser ? 'Close folder browser' : 'Close dialog'"
+                        :disabled="busy" @click="closeDialogPanel"><svg class="icon"><use href="#close"></use></svg></button>
+            </div>
+            <section v-if="modal.type === 'diff'" class="diff-panel" aria-label="File changes">
+                <div class="diff-toolbar" v-if="modal.file">
+                    <select v-if="modal.files.length > 1" aria-label="Changed file" :value="modal.file.id"
+                            @change="loadDiff(modal.files.find(file => file.id === Number($event.target.value)))">
+                        <option v-for="file in modal.files" :key="file.id" :value="file.id">[[ file.path ]]</option>
+                    </select>
+                    <span v-else class="changed-path" :title="modal.file.path">[[ modal.file.path ]]</span>
+                    <span class="file-kind" :data-kind="modal.file.kind">[[ changeLabels[modal.file.kind] ]]</span>
+                    <span class="diff-counts">
+                        <span v-if="modal.file.added" class="diff-added">+[[ modal.file.added ]]</span>
+                        <span v-if="modal.file.removed" class="diff-removed">−[[ modal.file.removed ]]</span>
+                    </span>
+                </div>
+                <p v-if="modal.loading" class="change-notice" role="status">Loading diff…</p>
+                <div v-else-if="modal.error" class="change-notice form-error" role="alert">
+                    [[ modal.error ]] <button class="text-button" @click="loadDiff(modal.file)">Retry</button>
+                </div>
+                <template v-else>
+                    <div v-if="modal.rows.length" :key="modal.file.id" class="diff-viewport" role="region" aria-label="Unified diff" tabindex="0">
+                        <div class="diff-lines">
+                            <div v-for="(row, index) in modal.rows" :key="index" class="diff-line" :data-kind="row.kind">
+                                <span aria-hidden="true">[[ row.before ]]</span><span aria-hidden="true">[[ row.after ]]</span><code>[[ row.text ]]</code>
+                            </div>
+                        </div>
+                    </div>
+                    <p v-if="modal.file?.note" class="change-notice">[[ modal.file.note ]]</p>
+                </template>
+            </section>
+            <section v-else-if="folderBrowser" class="dialog-form folder-browser" aria-label="Folder browser">
+                <div class="folder-tools">
+                    <button class="secondary-button folder-up" title="Parent folder" aria-label="Parent folder"
+                            :disabled="!folderBrowser.current?.parent || folderBrowser.loading" @click="loadFolder(folderBrowser.current.parent)">
+                        <svg class="icon"><use href="#send"></use></svg>
+                    </button>
+                    <button class="secondary-button" @click="loadFolder()">Home</button>
+                    <label class="show-hidden">
+                        <input type="checkbox" v-model="folderBrowser.hidden" @change="loadFolder(folderBrowser.path, false)">
+                        Show hidden folders
+                    </label>
+                </div>
+                <nav v-if="folderBrowser.current" ref="folderBreadcrumbs" class="folder-breadcrumbs"
+                     aria-label="Folder path" :title="folderBrowser.current.path">
+                    <template v-for="(folder, index) in folderBrowser.current.breadcrumbs" :key="folder.path">
+                        <svg v-if="index" class="icon" aria-hidden="true"><use href="#chevron"></use></svg>
+                        <span v-if="folder.path === folderBrowser.current.path" aria-current="location">[[ folder.name ]]</span>
+                        <button v-else @click="loadFolder(folder.path)">[[ folder.name ]]</button>
+                    </template>
+                </nav>
+                <div ref="folderList" class="folder-list" role="region" aria-label="Folders" tabindex="-1"
+                     :aria-busy="folderBrowser.loading">
+                    <p v-if="folderBrowser.loading" class="folder-notice" role="status">Loading folders…</p>
+                    <p v-else-if="folderBrowser.error" class="folder-notice form-error" role="alert">[[ folderBrowser.error ]]</p>
+                    <p v-else-if="!folderBrowser.current?.folders.length" class="folder-notice">No folders here.</p>
+                    <ul v-else>
+                        <li v-for="folder in folderBrowser.current.folders" :key="folder.path">
+                            <button class="folder-link" @click="loadFolder(folder.path)">
+                                <span class="folder-icon" data-color="pine"><svg class="icon"><use href="#folder"></use></svg></span>
+                                <span class="truncate" :title="folder.name">[[ folder.name ]]</span>
+                                <svg class="icon folder-arrow"><use href="#chevron"></use></svg>
+                            </button>
+                        </li>
+                    </ul>
+                </div>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-button" @click="closeFolderBrowser">Cancel</button>
+                    <button class="primary-button" type="button" :disabled="!folderBrowser.current || folderBrowser.loading || Boolean(folderBrowser.error)"
+                            @click="useFolder">Select this folder</button>
+                </div>
+            </section>
+            <form v-else-if="modal.type === 'project'" class="dialog-form" @submit.prevent="saveProject">
+                <label>Name <input v-model="modal.data.name" required maxlength="100" placeholder="Project name" :data-focus="modal.afterSave ? null : ''"></label>
+                <label>Description <textarea v-model="modal.data.description" rows="2" maxlength="300" placeholder="What are you working on?"></textarea></label>
+                <div class="folder-field">
+                    <label for="project-folder">Local folder</label>
+                    <div class="folder-input">
+                        <input id="project-folder" v-model="modal.data.directory" maxlength="4096" :required="Boolean(modal.afterSave)"
+                               placeholder="/path/to/project" aria-describedby="project-folder-hint" :data-focus="modal.afterSave ? '' : null">
+                        <button ref="browseFoldersButton" class="secondary-button" type="button" @click="openFolderBrowser">
+                            <svg class="icon"><use href="#folder"></use></svg>Browse
+                        </button>
+                    </div>
+                    <small id="project-folder-hint">Codex and Claude Code use this folder when they work on the project.</small>
+                </div>
+                <fieldset class="color-picker">
+                    <legend>Project color</legend>
+                    <label v-for="color in colors" :key="color.id" :data-color="color.id" :title="color.label">
+                        <input type="radio" :value="color.id" v-model="modal.data.color" :aria-label="color.label"><span></span>
+                    </label>
+                </fieldset>
+                <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-button" @click="dismissDialog" :disabled="busy">Cancel</button>
+                    <button class="primary-button" type="submit" :disabled="busy">[[ modal.afterSave?.task ? 'Save and run' : (modal.afterSave ? 'Continue' : (modal.id ? 'Save changes' : 'Create project')) ]]</button>
+                </div>
+            </form>
+            <form v-else-if="modal.type === 'task'" class="dialog-form" @submit.prevent="saveTask">
+                <label>Title <input v-model="modal.data.title" required maxlength="160" placeholder="What needs to be done?" data-focus></label>
+                <label>Description <textarea v-model="modal.data.description" :rows="modal.id ? 4 : 9" maxlength="16000" placeholder="Details for the chat"></textarea></label>
+                <div class="form-columns">
+                    <label>Status
+                        <select v-model="modal.data.status"><option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option></select>
+                    </label>
+                    <label>Linked chat
+                        <select v-model="modal.data.chat_id">
+                            <option :value="null">No linked chat</option>
+                            <option v-for="item in linkableChats" :key="item.id" :value="item.id">[[ item.title ]]</option>
+                        </select>
+                    </label>
+                </div>
+                <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-button" @click="dismissDialog" :disabled="busy">Cancel</button>
+                    <button class="primary-button" type="submit" :disabled="busy">[[ modal.id ? 'Save changes' : 'Add task' ]]</button>
+                </div>
+            </form>
+            <form v-else-if="modal.type === 'llm'" class="dialog-form" @submit.prevent="saveLLMSettings">
+                <label>Default provider
+                    <select v-model="modal.data.provider" data-focus @change="changeModelProvider">
+                        <option v-for="provider in llm.providers" :key="provider.id" :value="provider.id">[[ provider.label ]]</option>
+                    </select>
+                    <small>Used for new chats and task runs. Existing chats keep their provider and model.</small>
+                </label>
+                <label v-if="modal.data.provider === 'ollama'">Ollama server URL
+                    <input v-model="modal.data.ollama_url" type="url" required maxlength="2048"
+                           @input="invalidateModelCatalog" @change="refreshLLMModels">
+                </label>
+                <div class="folder-field">
+                    <label for="llm-model">Model</label>
+                    <div class="folder-input">
+                        <input v-if="modal.customModel" id="llm-model" v-model="modal.data.models[modal.data.provider]"
+                               :required="modal.data.provider === 'ollama'" maxlength="160" placeholder="Model name or ID"
+                               @input="invalidateOllamaEfforts" @change="changeLLMModel">
+                        <select v-else id="llm-model" v-model="modal.data.models[modal.data.provider]" :required="modal.data.provider === 'ollama'"
+                                @change="changeLLMModel">
+                            <option value="">[[ modal.data.provider === 'ollama' ? 'Choose an installed model' : 'Use the CLI default' ]]</option>
+                            <option v-if="modal.data.models[modal.data.provider] && !modal.modelOptions.some(model => model.id === modal.data.models[modal.data.provider])"
+                                    :value="modal.data.models[modal.data.provider]">[[ modal.data.models[modal.data.provider] ]] (configured)</option>
+                            <option v-for="model in modal.modelOptions" :key="model.id" :value="model.id">[[ model.label ]]</option>
+                        </select>
+                        <button class="secondary-button" type="button"
+                                :disabled="modal.loadingModels || (modal.data.provider === 'ollama' && !modal.data.ollama_url)"
+                                @click="refreshLLMModels">[[ modal.loadingModels ? 'Loading…' : 'Refresh models' ]]</button>
+                    </div>
+                    <div class="model-controls">
+                        <small v-if="modal.modelError" class="form-error" role="alert">[[ modal.modelError ]]</small>
+                        <small v-else-if="modal.modelNotice" role="status">[[ modal.modelNotice ]]</small>
+                        <button type="button" class="text-button" @click="modal.customModel = !modal.customModel">
+                            [[ modal.customModel ? 'Choose from list' : 'Enter a model name' ]]
+                        </button>
+                    </div>
+                </div>
+                <div class="folder-field">
+                    <label for="llm-effort">Effort</label>
+                    <select id="llm-effort" v-model="modal.data.efforts[modal.data.provider]"
+                            :disabled="modal.loadingEfforts || (modal.loadingModels && modal.data.provider !== 'ollama')"
+                            aria-describedby="llm-effort-hint">
+                        <option :value="null">Provider default</option>
+                        <option v-if="modal.data.efforts[modal.data.provider] != null && !effortOptions.includes(modal.data.efforts[modal.data.provider])"
+                                :value="modal.data.efforts[modal.data.provider]">[[ effortLabel(modal.data.efforts[modal.data.provider]) ]] (configured)</option>
+                        <option v-for="effort in effortOptions" :key="effort" :value="effort">[[ effortLabel(effort) ]]</option>
+                    </select>
+                    <small id="llm-effort-hint" v-if="modal.loadingEfforts || (modal.loadingModels && modal.data.provider !== 'ollama')"
+                           role="status">Loading effort choices…</small>
+                    <small id="llm-effort-hint" v-else-if="modal.effortError" class="form-error" role="alert">[[ modal.effortError ]]</small>
+                    <small id="llm-effort-hint" v-else-if="!effortOptions.length">
+                        [[ modal.data.models[modal.data.provider] ? 'This model uses its default effort.' : 'Choose a model to see its effort options.' ]]
+                    </small>
+                    <small id="llm-effort-hint" v-else>Applied to new chats and task runs.</small>
+                </div>
+                <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-button" @click="dismissDialog" :disabled="busy">Cancel</button>
+                    <button class="primary-button" type="submit" :disabled="busy || modal.loadingEfforts">Save settings</button>
+                </div>
+            </form>
+            <form v-else-if="modal.type === 'chat'" class="dialog-form" @submit.prevent="createChat">
+                <label>Message <textarea v-model="modal.data.prompt" rows="5" required maxlength="16384" :placeholder="'Message ' + providerLabel() + '…'" data-focus></textarea></label>
+                <p class="form-hint"><svg class="icon"><use href="#spark"></use></svg>[[ providerLabel() ]][[ llm.models[defaultProvider] ? ' · ' + llm.models[defaultProvider] : '' ]]</p>
+                <p v-if="defaultProvider !== 'ollama' && project.directory" class="form-hint"><svg class="icon"><use href="#folder"></use></svg>[[ project.directory ]]</p>
+                <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-button" @click="dismissDialog" :disabled="busy">Cancel</button>
+                    <button class="primary-button" type="submit" :disabled="busy"><svg class="icon"><use href="#spark"></use></svg>Start chat</button>
+                </div>
+            </form>
+            <div v-else-if="modal.type === 'search'" class="dialog-form search-dialog">
+                <label class="search-input"><svg class="icon"><use href="#search"></use></svg>
+                    <input type="search" v-model="modal.query" placeholder="Search this project…" aria-label="Search tasks and chats" data-focus>
+                </label>
+                <p v-if="!searchResults.length" class="form-hint">No matching tasks or chats.</p>
+                <button v-for="item in searchResults" :key="item.type + item.id" class="search-result" @click="openResult(item)">
+                    <svg class="icon"><use :href="item.type === 'task' ? '#list' : '#chat'"></use></svg><span class="truncate">[[ item.title ]]</span><small>[[ item.type === 'task' ? 'Task' : 'Chat' ]]</small>
+                </button>
+            </div>
+        </template>
+    </dialog>
+    <div v-if="toastMessage" class="toast" :class="{ 'toast-error': toastError }" role="status">
+        <svg class="icon"><use :href="toastError ? '#close' : '#closed'"></use></svg>[[ toastMessage ]]
+        <button class="icon-button" aria-label="Dismiss notification" @click="toastMessage = ''"><svg class="icon"><use href="#close"></use></svg></button>
+    </div>
 </div>
-
-{% endblock %}
-{% block script %}
-<script type="module">
-    const { createApp, ref, onMounted } = Vue;
-    import { message_list, create_message } from '../static/js/toaster.js';
-    import Pagination from '../static/js/components/pagination.js';
-    import LoadingBar from '../static/js/components/loading-bar.js';
-    createApp({
-        delimiters: ['[[', ']]'],
-        components: {
-            Pagination,
-            LoadingBar
-        },
-        setup() {
-            /**
-             * #######################
-             * #    Init the page    #
-             * #######################
-             * */
-            const page_is_loading = ref(false)
-
-            async function init() {
-                // let 1 sec before loading the page remove it when you will fetch real data to avoid seeing the loading spinner too much
-                await new Promise(resolve => setTimeout(resolve, 1000))
-                await Promise.all([
-                    create_message("Welcome to P'tit Crolle !", "success-subtle", true, "fas fa-check"),
-                    // call functions to fetch data ...
-                ])
-                page_is_loading.value = true
-            }
-
-            onMounted(() => {
-                init()
-            })
-
-            /**
-             * #######################
-             * #    Pagination       #
-             * #######################
-             * */
-            const current_page = ref(1);
-            const total_pages = ref(20);
-
-            function handlePageChange(page) {
-                current_page.value = page;
-                // fetch_your_data(newPage);
-                // call functions to fetch data ...
-            }
-
-            return {
-                message_list,
-                create_message,
-                page_is_loading,
-
-                // Pagination
-                current_page,
-                total_pages,
-                handlePageChange
-
-            }
-        },
-    }).mount('#main-container');
-</script>
-{% endblock %}
+<noscript><p>Enable JavaScript to use Redo.</p></noscript>
+</body>
+</html>
