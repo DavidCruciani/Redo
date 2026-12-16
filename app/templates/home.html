@@ -344,8 +344,7 @@
         </div>
     </div>
 
-    <dialog ref="dialog" class="dialog"
-            :class="{ 'folder-dialog': folderBrowser, 'task-create-dialog': modal?.type === 'task' && !modal.id, 'diff-dialog': modal?.type === 'diff' }"
+    <dialog ref="dialog" class="dialog" :class="{ 'diff-dialog': modal?.type === 'diff' }"
             aria-labelledby="redo-dialog-title" @close="closeDialog" @cancel="cancelDialog">
         <template v-if="modal">
             <div class="dialog-heading">
@@ -424,7 +423,7 @@
             </section>
             <form v-else-if="modal.type === 'project'" class="dialog-form" @submit.prevent="saveProject">
                 <label>Name <input v-model="modal.data.name" required maxlength="100" placeholder="Project name" :data-focus="modal.afterSave ? null : ''"></label>
-                <label>Description <textarea v-model="modal.data.description" rows="2" maxlength="300" placeholder="What are you working on?"></textarea></label>
+                <label>Description <textarea v-model="modal.data.description" rows="4" maxlength="300" placeholder="What are you working on?"></textarea></label>
                 <div class="folder-field">
                     <label for="project-folder">Local folder</label>
                     <div class="folder-input">
@@ -450,7 +449,7 @@
             </form>
             <form v-else-if="modal.type === 'task'" class="dialog-form" @submit.prevent="saveTask">
                 <label>Title <input v-model="modal.data.title" required maxlength="160" placeholder="What needs to be done?" data-focus></label>
-                <label>Description <textarea v-model="modal.data.description" :rows="modal.id ? 4 : 9" maxlength="16000" placeholder="Details for the chat"></textarea></label>
+                <label>Description <textarea v-model="modal.data.description" rows="10" maxlength="16000" placeholder="Details for the chat"></textarea></label>
                 <div class="form-columns">
                     <label>Status
                         <select v-model="modal.data.status"><option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option></select>
@@ -529,7 +528,7 @@
                 </div>
             </form>
             <form v-else-if="modal.type === 'chat'" class="dialog-form" @submit.prevent="createChat">
-                <label>Message <textarea v-model="modal.data.prompt" rows="5" required maxlength="16384" :placeholder="'Message ' + providerLabel() + '…'" data-focus></textarea></label>
+                <label>Message <textarea v-model="modal.data.prompt" rows="9" required maxlength="16384" :placeholder="'Message ' + providerLabel() + '…'" data-focus></textarea></label>
                 <p class="form-hint"><svg class="icon"><use href="#spark"></use></svg>[[ providerLabel() ]][[ llm.models[defaultProvider] ? ' · ' + llm.models[defaultProvider] : '' ]]</p>
                 <p v-if="defaultProvider !== 'ollama' && project.directory" class="form-hint"><svg class="icon"><use href="#folder"></use></svg>[[ project.directory ]]</p>
                 <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
