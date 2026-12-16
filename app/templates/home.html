@@ -196,7 +196,7 @@
                                             <div class="task-cell">
                                                 <label v-if="task.status !== 'closed'" class="task-check" title="Close task">
                                                     <input type="checkbox" :aria-label="'Close ' + task.title" :disabled="savingTaskStatus[task.id]"
-                                                           @change="changeStatus(task, 'closed', $event)">
+                                                           @change="changeStatus(task, 'closed', $event.target)">
                                                 </label>
                                                 <span v-else class="task-icon" data-status="closed"><svg class="icon"><use href="#closed"></use></svg></span>
                                                 <div class="task-labels">
@@ -209,7 +209,7 @@
                                             <label class="status-pill" :data-status="task.status">
                                                 <span class="pill-dot"></span>
                                                 <select :value="task.status" :aria-label="'Status for ' + task.title" :disabled="savingTaskStatus[task.id]"
-                                                        @change="changeStatus(task, $event.target.value, $event)">
+                                                        @change="changeStatus(task, $event.target.value, $event.target)">
                                                     <option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option>
                                                 </select>
                                                 <svg class="icon"><use href="#down"></use></svg>
@@ -230,6 +230,10 @@
                                                 <svg class="icon"><use href="#dots"></use></svg>
                                             </button>
                                             <div :id="'task-actions-' + task.id" class="task-menu" popover role="group" :aria-label="'Actions for ' + task.title">
+                                                <button v-if="task.status === 'closed'" type="button" :popovertarget="'task-actions-' + task.id"
+                                                        popovertargetaction="hide" @click="changeStatus(task, 'created')">
+                                                    <svg class="icon"><use href="#created"></use></svg>Reopen task
+                                                </button>
                                                 <button type="button" :popovertarget="'task-actions-' + task.id" popovertargetaction="hide"
                                                         @click="editTask(task)">
                                                     <svg class="icon"><use href="#compose"></use></svg>Edit task

@@ -276,9 +276,8 @@ Vue.createApp({
                 this.polling = false;
             }
         },
-        async changeStatus(task, status, event) {
+        async changeStatus(task, status, control) {
             if (this.savingTaskStatus[task.id]) return;
-            const control = event.target;
             const previousStatus = task.status;
             this.savingTaskStatus[task.id] = true;
             try {
@@ -289,8 +288,8 @@ Vue.createApp({
                 else if (previousStatus === 'closed') this.notify('Task reopened');
             } catch (error) {
                 const currentStatus = this.taskFor(task.id)?.status ?? previousStatus;
-                if (control.type === 'checkbox') control.checked = currentStatus === 'closed';
-                else control.value = currentStatus;
+                if (control?.type === 'checkbox') control.checked = currentStatus === 'closed';
+                else if (control) control.value = currentStatus;
                 this.notify(error.message, true);
             } finally {
                 delete this.savingTaskStatus[task.id];
