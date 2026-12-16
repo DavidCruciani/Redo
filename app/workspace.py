@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, jsonify, request
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
@@ -11,7 +11,7 @@ from . import db
 from .chat_runner import launch_turn
 from .db_class.workspace import (
     ChatChangeSet, ChatEffort, ChatFileChange, ChatMessage, ChatModel, CodexChat,
-    Project, PROJECT_COLORS, Task, TASK_STATUSES, utc_now,
+    Project, PROJECT_COLORS, Task, TASK_STATUSES, iso_time, utc_now,
 )
 from .llm import (
     PROVIDERS, available_models, executable_for, list_ollama_models, llm_settings, ollama_url, settings_data,
@@ -233,6 +233,27 @@ def edit_task(task_id):
     _apply_task_fields(task, data)
     _commit_task()
     return jsonify(task.as_dict())
+
+
+@workspace_blueprint.delete("/tasks/<int:task_id>")
+def delete_task(task_id):
+    statement = delete(Task).where(Task.id == task_id)
+    expected_creation = request.args.get("created_at")
+    if expected_creation is not None:
+        # Match the stored timestamp exactly, including dates from before the schema update.
+        stored_timestamp = Task.created_at.cast(db.String)
+        task = db.session.execute(
+            select(Task.created_at, stored_timestamp.label("stored_timestamp")).where(Task.id == task_id)
+        ).one_or_none()
+        if task is None:
+            return jsonify(deleted=True)
+        created_at, stored_value = task
+        if iso_time(created_at) != expected_creation:
+            abort(409, "That task has been replaced. Refresh the project before deleting it.")
+        statement = statement.where(stored_timestamp == stored_value)
+    db.session.execute(statement)
+    db.session.commit()
+    return jsonify(deleted=True)
 
 
 def _apply_task_fields(task, data):

@@ -62,6 +62,7 @@ Vue.createApp({
             loading: true, loadError: '', llm: null,
             requestId: 0, navigationId: 0, timer: null, polling: false,
             modal: null, folderBrowser: null, busy: false, sidebarOpen: false, runningTask: null,
+            savingTaskStatus: {},
             reply: '', sending: false, toastMessage: '', toastError: false, toastTimer: null,
         };
     },
@@ -94,6 +95,9 @@ Vue.createApp({
         linkedTask() {
             return this.taskFor(this.chat?.task_id);
         },
+        detailTask() {
+            return this.modal?.type === 'task-details' ? this.taskFor(this.modal.id) || this.modal.data : null;
+        },
         chatEffortLabel() {
             const effort = this.chat?.effort;
             if (effort == null) return 'Default effort';
@@ -121,6 +125,8 @@ Vue.createApp({
                 return this.modal.id ? 'Project settings' : 'New project';
             }
             if (this.modal.type === 'task') return this.modal.id ? 'Edit task' : 'Add task';
+            if (this.modal.type === 'task-details') return 'Task details';
+            if (this.modal.type === 'delete-task') return 'Delete task?';
             if (this.modal.type === 'llm') return 'LLM settings';
             if (this.modal.type === 'diff') return 'File diff';
             return this.modal.type === 'chat' ? 'New chat' : 'Search workspace';
@@ -270,11 +276,11 @@ Vue.createApp({
                 this.polling = false;
             }
         },
-        async changeStatus(task, event) {
-            const select = event.target;
-            const status = select.value;
+        async changeStatus(task, status, event) {
+            if (this.savingTaskStatus[task.id]) return;
+            const control = event.target;
             const previousStatus = task.status;
-            select.disabled = true;
+            this.savingTaskStatus[task.id] = true;
             try {
                 const saved = await request('/tasks/' + task.id, 'PATCH', { status });
                 const current = this.taskFor(saved.id);
@@ -282,10 +288,12 @@ Vue.createApp({
                 if (saved.status === 'closed') this.notify('Task moved to Closed tasks');
                 else if (previousStatus === 'closed') this.notify('Task reopened');
             } catch (error) {
-                select.value = task.status;
+                const currentStatus = this.taskFor(task.id)?.status ?? previousStatus;
+                if (control.type === 'checkbox') control.checked = currentStatus === 'closed';
+                else control.value = currentStatus;
                 this.notify(error.message, true);
             } finally {
-                select.disabled = false;
+                delete this.savingTaskStatus[task.id];
             }
         },
         openDiff(file) {
@@ -382,6 +390,35 @@ Vue.createApp({
                 type: 'task', id: task?.id,
                 data: task ? { ...task } : { title: '', description: '', status: 'created', chat_id: null },
             });
+        },
+        viewTask(task) {
+            this.setModal({ type: 'task-details', id: task.id, data: task });
+        },
+        confirmTaskDeletion(task) {
+            const { id, title, created_at } = task;
+            this.setModal({ type: 'delete-task', data: { id, title, created_at } });
+        },
+        async deleteTask() {
+            if (this.busy) return;
+            const modal = this.modal;
+            const { id, created_at } = modal.data;
+            this.busy = true;
+            try {
+                const params = new URLSearchParams({ created_at });
+                await request('/tasks/' + id + '?' + params, 'DELETE');
+                this.tasks = this.tasks.filter(task => task.id !== id || task.created_at !== created_at);
+                this.dismissDialog();
+                await this.refresh();
+                this.notify('Task deleted');
+            } catch (error) {
+                modal.error = error.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        openTaskChat(chatId) {
+            this.dismissDialog();
+            this.openChat(chatId);
         },
         openSearch() {
             this.setModal({ type: 'search', query: '' });

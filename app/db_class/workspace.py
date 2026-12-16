@@ -108,6 +108,10 @@ class Task(db.Model):
     description = db.Column(db.Text, nullable=False, default="")
     status = db.Column(db.String(12), nullable=False, default="created")
     created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    updated_at = db.Column(
+        db.DateTime, default=lambda context: context.get_current_parameters()["created_at"],
+        onupdate=utc_now,
+    )
     chat_id = db.Column(db.Integer, db.ForeignKey("codex_chat.id"), unique=True)
     chat = db.relationship("CodexChat", backref=db.backref("task", uselist=False))
 
@@ -115,6 +119,7 @@ class Task(db.Model):
         return {
             "id": self.id, "title": self.title, "description": self.description,
             "status": self.status, "created_at": iso_time(self.created_at),
+            "updated_at": iso_time(self.updated_at) if self.updated_at is not None else None,
             "chat_id": self.chat_id, "chat_title": self.chat.title if self.chat else None,
         }
 

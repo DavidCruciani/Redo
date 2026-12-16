@@ -51,12 +51,16 @@ def test_task_run_reuses_its_chat_and_preserves_a_manual_close(app, client, monk
     assert turns[0][2] == "Write the README\n\nInclude setup instructions."
 
     state_url = f"/workspace?project={project['id']}"
-    assert client.get(state_url).get_json()["tasks"][0]["status"] == "ongoing"
+    running_task = client.get(state_url).get_json()["tasks"][0]
+    assert running_task["status"] == "ongoing"
+    assert running_task["updated_at"] > task["updated_at"]
 
     with app.app_context():
         _finish_turn(chat_id, task["id"], "created", "")
 
-    assert client.get(state_url).get_json()["tasks"][0]["status"] == "review"
+    reviewed_task = client.get(state_url).get_json()["tasks"][0]
+    assert reviewed_task["status"] == "review"
+    assert reviewed_task["updated_at"] > running_task["updated_at"]
     assert client.post(f"/workspace/chats/{chat_id}/messages", json={"prompt": "Add usage examples."}).status_code == 202
     client.patch(task_path, json={"status": "closed"})
     with app.app_context():
@@ -64,6 +68,49 @@ def test_task_run_reuses_its_chat_and_preserves_a_manual_close(app, client, monk
     saved_task = client.get(state_url).get_json()["tasks"][0]
     assert saved_task["chat_id"] == chat_id
     assert saved_task["status"] == "closed"
+
+
+def test_task_details_dates_track_edits_but_not_noop_saves(client):
+    project = client.post("/workspace/projects", json={"name": "Task metadata"}).get_json()
+    task = client.post(f"/workspace/projects/{project['id']}/tasks", json={"title": "Original title"}).get_json()
+    assert task["created_at"] == task["updated_at"]
+
+    url = f"/workspace/tasks/{task['id']}"
+    saved = client.patch(url, json={"title": "Edited title", "description": "More context"}).get_json()
+    assert saved["created_at"] == task["created_at"]
+    assert saved["updated_at"] > task["updated_at"]
+
+    noop = client.patch(url, json={"title": saved["title"], "status": saved["status"]}).get_json()
+    assert noop["updated_at"] == saved["updated_at"]
+
+
+def test_deleting_task_leaves_its_running_chat_and_rejects_stale_requests(app, client, monkeypatch, tmp_path):
+    app.config["REDO_CODEX_BIN"] = sys.executable
+    monkeypatch.setattr("app.workspace.launch_turn", lambda *args: None)
+    project = client.post("/workspace/projects", json={"name": "Deletion", "directory": str(tmp_path)}).json
+    project_id = project["id"]
+    tasks_url = f"/workspace/projects/{project_id}/tasks"
+    task = client.post(tasks_url, json={"title": "Remove this task"}).json
+    task_url = f"/workspace/tasks/{task['id']}"
+    chat_id = client.post(task_url + "/run").json["id"]
+
+    creation = {"created_at": task["created_at"]}
+    assert client.delete(task_url, query_string=creation).json == {"deleted": True}
+    assert client.delete(task_url, query_string=creation).json == {"deleted": True}
+    state_url = f"/workspace?project={project_id}"
+    assert client.get(state_url).json["tasks"] == []
+
+    with app.app_context():
+        _finish_turn(chat_id, task["id"], "created", "")
+    chat = client.get(f"/workspace/chats/{chat_id}").json
+    assert chat["task_id"] is None
+    assert chat["state"] == "idle"
+    assert chat["messages"][-1]["text"] == task["title"]
+
+    replacement = client.post(tasks_url, json={"title": "Keep this task"}).json
+    stale = client.delete(f"/workspace/tasks/{replacement['id']}", query_string=creation)
+    assert stale.status_code == 409
+    assert client.get(state_url).json["tasks"] == [replacement]
 
 
 def run_turn_inline(app, monkeypatch):

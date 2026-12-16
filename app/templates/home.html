@@ -34,6 +34,7 @@
     <symbol id="dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></symbol>
     <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
     <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
 </svg>
@@ -187,23 +188,28 @@
                         <div class="table-wrap" v-if="visibleTasks.length">
                             <table>
                                 <thead>
-                                    <tr><th scope="col">Task</th><th scope="col">Status</th><th scope="col">Linked chat</th><th scope="col">Created</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+                                    <tr><th scope="col">Task</th><th scope="col">Status</th><th scope="col">Linked chat</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
                                 </thead>
                                 <tbody>
                                     <tr v-for="task in visibleTasks" :key="task.id">
                                         <td>
                                             <div class="task-cell">
-                                                <span class="task-icon" :data-status="task.status"><svg class="icon"><use :href="'#' + task.status"></use></svg></span>
+                                                <label v-if="task.status !== 'closed'" class="task-check" title="Close task">
+                                                    <input type="checkbox" :aria-label="'Close ' + task.title" :disabled="savingTaskStatus[task.id]"
+                                                           @change="changeStatus(task, 'closed', $event)">
+                                                </label>
+                                                <span v-else class="task-icon" data-status="closed"><svg class="icon"><use href="#closed"></use></svg></span>
                                                 <div class="task-labels">
-                                                    <button class="task-title truncate" @click="editTask(task)" :title="task.title">[[ task.title ]]</button>
-                                                    <p v-if="task.description" class="truncate" :title="task.description">[[ task.description ]]</p>
+                                                    <button class="task-title" @click="editTask(task)">[[ task.title ]]</button>
+                                                    <p v-if="task.description">[[ task.description ]]</p>
                                                 </div>
                                             </div>
                                         </td>
                                         <td>
                                             <label class="status-pill" :data-status="task.status">
                                                 <span class="pill-dot"></span>
-                                                <select :value="task.status" :aria-label="'Status for ' + task.title" @change="changeStatus(task, $event)">
+                                                <select :value="task.status" :aria-label="'Status for ' + task.title" :disabled="savingTaskStatus[task.id]"
+                                                        @change="changeStatus(task, $event.target.value, $event)">
                                                     <option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option>
                                                 </select>
                                                 <svg class="icon"><use href="#down"></use></svg>
@@ -218,11 +224,25 @@
                                                 <svg class="icon"><use href="#spark"></use></svg><span>Run with [[ providerLabel() ]]</span><svg class="icon run-arrow"><use href="#up-right"></use></svg>
                                             </button>
                                         </td>
-                                        <td class="table-date"><time :datetime="task.created_at" :title="fullDate(task.created_at)">[[ formatDate(task.created_at) ]]</time></td>
                                         <td class="table-actions">
-                                            <button class="icon-button" :aria-label="'Edit ' + task.title" @click="editTask(task)">
+                                            <button type="button" class="icon-button" :aria-label="'Actions for ' + task.title"
+                                                    :popovertarget="'task-actions-' + task.id">
                                                 <svg class="icon"><use href="#dots"></use></svg>
                                             </button>
+                                            <div :id="'task-actions-' + task.id" class="task-menu" popover role="group" :aria-label="'Actions for ' + task.title">
+                                                <button type="button" :popovertarget="'task-actions-' + task.id" popovertargetaction="hide"
+                                                        @click="editTask(task)">
+                                                    <svg class="icon"><use href="#compose"></use></svg>Edit task
+                                                </button>
+                                                <button type="button" :popovertarget="'task-actions-' + task.id" popovertargetaction="hide"
+                                                        @click="viewTask(task)">
+                                                    <svg class="icon"><use href="#file"></use></svg>View details
+                                                </button>
+                                                <button type="button" class="danger-menu-item" :popovertarget="'task-actions-' + task.id"
+                                                        popovertargetaction="hide" @click="confirmTaskDeletion(task)">
+                                                    <svg class="icon"><use href="#trash"></use></svg>Delete task
+                                                </button>
+                                            </div>
                                         </td>
                                     </tr>
                                 </tbody>
@@ -467,6 +487,51 @@
                     <button class="primary-button" type="submit" :disabled="busy">[[ modal.id ? 'Save changes' : 'Add task' ]]</button>
                 </div>
             </form>
+            <form v-else-if="modal.type === 'delete-task'" class="dialog-form delete-task-confirmation" @submit.prevent="deleteTask">
+                <p>Permanently delete <strong>[[ modal.data.title ]]</strong> from this project?</p>
+                <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
+                <div class="dialog-actions">
+                    <button class="secondary-button" type="button" @click="dismissDialog" :disabled="busy" data-focus>Cancel</button>
+                    <button class="primary-button danger-button" type="submit" :disabled="busy">Delete task</button>
+                </div>
+            </form>
+            <section v-else-if="detailTask" class="dialog-form task-details">
+                <h3>[[ detailTask.title ]]</h3>
+                <p v-if="detailTask.description" class="task-description">[[ detailTask.description ]]</p>
+                <dl>
+                    <div>
+                        <dt>Status</dt>
+                        <dd>
+                            <span class="status-pill static-pill" :data-status="detailTask.status">
+                                <span class="pill-dot"></span>[[ statusLabel(detailTask.status) ]]
+                            </span>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Linked chat</dt>
+                        <dd>
+                            <button v-if="detailTask.chat_id" type="button" class="text-button"
+                                    @click="openTaskChat(detailTask.chat_id)">[[ detailTask.chat_title ]]</button>
+                            <span v-else class="muted">No linked chat</span>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Created</dt>
+                        <dd><time :datetime="detailTask.created_at">[[ fullDate(detailTask.created_at) ]]</time></dd>
+                    </div>
+                    <div>
+                        <dt>Last modified</dt>
+                        <dd>
+                            <time v-if="detailTask.updated_at" :datetime="detailTask.updated_at">[[ fullDate(detailTask.updated_at) ]]</time>
+                            <span v-else class="muted">No timestamp recorded</span>
+                        </dd>
+                    </div>
+                </dl>
+                <div class="dialog-actions">
+                    <button class="secondary-button" type="button" @click="editTask(detailTask)">Edit task</button>
+                    <button class="primary-button" type="button" @click="dismissDialog" data-focus>Done</button>
+                </div>
+            </section>
             <form v-else-if="modal.type === 'llm'" class="dialog-form" @submit.prevent="saveLLMSettings">
                 <label>Default provider
                     <select v-model="modal.data.provider" data-focus @change="changeModelProvider">

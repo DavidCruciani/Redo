@@ -5,7 +5,7 @@ import json
 import os
 from app.utils.init_db import create_admin
 from app.db_class.workspace import CodexChat
-from sqlalchemy import update
+from sqlalchemy import inspect, update
 
 
 parser = argparse.ArgumentParser()
@@ -18,6 +18,14 @@ os.environ.setdefault('FLASKENV', 'development')
 
 app = create_app()
 
+
+def initialize_database():
+    db.create_all()
+    with db.engine.begin() as connection:
+        if not any(column["name"] == "updated_at" for column in inspect(connection).get_columns("task")):
+            connection.exec_driver_sql("ALTER TABLE task ADD COLUMN updated_at TIMESTAMP")
+
+
 @app.errorhandler(404)
 def error_page_not_found(e):
     if request.path.startswith('/api/'):
@@ -27,7 +35,7 @@ def error_page_not_found(e):
 
 if args.init_db:
     with app.app_context():
-        db.create_all()
+        initialize_database()
         create_admin()
 elif args.recreate_db:
     with app.app_context():
@@ -38,7 +46,7 @@ elif args.delete_db:
         db.drop_all()
 else:
     with app.app_context():
-        db.create_all()
+        initialize_database()
         db.session.execute(
             update(CodexChat).where(CodexChat.state == "running")
             .values(state="failed", error="Redo restarted before this turn finished.")
