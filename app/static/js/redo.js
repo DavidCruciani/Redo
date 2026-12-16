@@ -91,6 +91,15 @@ Vue.createApp({
         linkableChats() {
             return this.chats.filter(item => !item.task_id || item.task_id === this.modal?.id);
         },
+        linkedTask() {
+            return this.taskFor(this.chat?.task_id);
+        },
+        chatEffortLabel() {
+            const effort = this.chat?.effort;
+            if (effort == null) return 'Default effort';
+            const label = this.effortLabel(effort);
+            return typeof effort === 'boolean' ? label : label + ' effort';
+        },
         reviewedChanges() {
             const sets = this.chat?.change_sets || [];
             return sets.find(set => set.id === this.selectedChanges) || sets[0];

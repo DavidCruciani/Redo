@@ -275,18 +275,9 @@
                         <div>
                             <h1>[[ chat.title ]]</h1>
                             <p v-if="chat.is_example">Example conversation</p>
-                            <p v-else>[[ providerLabel(chat.provider) ]][[ chat.model ? ' · ' + chat.model : '' ]]</p>
                             <p v-if="chat.directory">[[ chat.directory ]]</p>
                         </div>
                     </div>
-                    <button v-if="taskFor(chat.task_id)" class="task-reference" @click="editTask(taskFor(chat.task_id))">
-                        <svg class="icon"><use href="#list"></use></svg>
-                        <span class="truncate">[[ taskFor(chat.task_id).title ]]</span>
-                        <span class="status-pill static-pill" :data-status="taskFor(chat.task_id).status">
-                            <span class="pill-dot"></span>[[ statusLabel(taskFor(chat.task_id).status) ]]
-                        </span>
-                        <svg class="icon reference-arrow"><use href="#up-right"></use></svg>
-                    </button>
                     <div class="messages" role="log" aria-label="Chat messages">
                         <article v-for="message in chat.messages" :key="message.id" class="message" :class="message.role">
                             <span v-if="message.role === 'assistant'" class="message-icon"><svg class="icon"><use href="#spark"></use></svg></span>
@@ -324,15 +315,30 @@
                         </ul>
                         <p v-if="reviewedChanges.limited" class="change-notice">File capture was incomplete for this turn.</p>
                     </section>
-                    <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
-                        <textarea v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
-                                  :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
-                                  :disabled="chat.state === 'running'" @keydown.enter.exact.prevent="sendMessage()"></textarea>
-                        <button class="primary-button send-button" aria-label="Send message" type="submit"
-                                :disabled="!reply.trim() || sending || chat.state === 'running'">
-                            <svg class="icon"><use href="#send"></use></svg>
+                    <footer v-if="linkedTask || !chat.is_example" class="conversation-footer">
+                        <button v-if="linkedTask" class="task-reference" :title="linkedTask.title" @click="editTask(linkedTask)">
+                            <svg class="icon"><use href="#list"></use></svg>
+                            <span class="truncate">[[ linkedTask.title ]]</span>
+                            <span class="status-pill static-pill" :data-status="linkedTask.status">
+                                <span class="pill-dot"></span>[[ statusLabel(linkedTask.status) ]]
+                            </span>
+                            <svg class="icon reference-arrow"><use href="#up-right"></use></svg>
                         </button>
-                    </form>
+                        <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
+                            <textarea v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
+                                      :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
+                                      :disabled="chat.state === 'running'" @keydown.enter.exact.prevent="sendMessage()"></textarea>
+                            <button class="primary-button send-button" aria-label="Send message" type="submit"
+                                    :disabled="!reply.trim() || sending || chat.state === 'running'">
+                                <svg class="icon"><use href="#send"></use></svg>
+                            </button>
+                        </form>
+                        <p v-if="!chat.is_example" class="conversation-model">
+                            <strong><svg class="icon" aria-hidden="true"><use href="#spark"></use></svg>[[ providerLabel(chat.provider) ]]</strong>
+                            <span class="conversation-model-id">[[ chat.model || 'Default model' ]]</span>
+                            <span>[[ chatEffortLabel ]]</span>
+                        </p>
+                    </footer>
                 </section>
             </main>
         </div>
