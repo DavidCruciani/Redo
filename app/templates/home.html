@@ -142,7 +142,7 @@
                     </section>
                     <div class="project-tabs">
                         <nav aria-label="Project views">
-                            <button :class="{ selected: tab === 'tasks' }" :aria-current="tab === 'tasks' ? 'page' : null" @click="showTab('tasks')">
+                            <button ref="taskListTab" :class="{ selected: tab === 'tasks' }" :aria-current="tab === 'tasks' ? 'page' : null" @click="showTab('tasks')">
                                 <svg class="icon"><use href="#list"></use></svg><span>To-do list</span><span class="tab-count">[[ tasks.length - counts.closed ]]</span>
                             </button>
                             <button :class="{ selected: tab === 'chats' }" :aria-current="tab === 'chats' ? 'page' : null" @click="showTab('chats')">
@@ -216,8 +216,9 @@
                                             </label>
                                         </td>
                                         <td>
-                                            <button v-if="task.chat_id" class="chat-link" @click="openChat(task.chat_id)" :title="task.chat_title">
-                                                <svg class="icon"><use href="#chat"></use></svg><span class="truncate">[[ task.chat_title ]]</span>
+                                            <button v-if="task.chat_id" type="button" class="chat-link" @click="openChat(task.chat_id)"
+                                                    :aria-label="'Open chat #' + task.chat_id" :title="task.chat_title">
+                                                #[[ task.chat_id ]]
                                             </button>
                                             <button v-else class="run-button" @click="runTask(task)" :disabled="runningTask === task.id"
                                                     :aria-label="'Run with ' + providerLabel() + ': ' + task.title">
@@ -340,14 +341,16 @@
                         <p v-if="reviewedChanges.limited" class="change-notice">File capture was incomplete for this turn.</p>
                     </section>
                     <footer v-if="linkedTask || !chat.is_example" class="conversation-footer">
-                        <button v-if="linkedTask" class="task-reference" :title="linkedTask.title" @click="editTask(linkedTask)">
-                            <svg class="icon"><use href="#list"></use></svg>
-                            <span class="truncate">[[ linkedTask.title ]]</span>
-                            <span class="status-pill static-pill" :data-status="linkedTask.status">
-                                <span class="pill-dot"></span>[[ statusLabel(linkedTask.status) ]]
-                            </span>
-                            <svg class="icon reference-arrow"><use href="#up-right"></use></svg>
-                        </button>
+                        <div v-if="linkedTask" class="conversation-task">
+                            <button type="button" class="task-reference" :title="linkedTask.title" @click="editTask(linkedTask)">
+                                <svg class="icon" aria-hidden="true"><use href="#list"></use></svg>
+                                <span class="truncate">[[ linkedTask.title ]]</span>
+                                <span class="status-pill static-pill" :data-status="linkedTask.status">
+                                    <span class="pill-dot"></span>[[ statusLabel(linkedTask.status) ]]
+                                </span>
+                            </button>
+                            <button type="button" class="secondary-button" @click="returnToTaskList">To-do list</button>
+                        </div>
                         <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
                             <textarea v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
                                       :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
@@ -472,6 +475,10 @@
                 </div>
             </form>
             <form v-else-if="modal.type === 'task'" class="dialog-form" @submit.prevent="saveTask">
+                <button v-if="linkedTask && modal.id === linkedTask.id" class="back-button" type="button"
+                        :disabled="busy" @click="returnToTaskList">
+                    <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>Back to to-do list
+                </button>
                 <label>Title <input v-model="modal.data.title" required maxlength="160" placeholder="What needs to be done?" data-focus></label>
                 <label>Description <textarea v-model="modal.data.description" rows="10" maxlength="16000" placeholder="Details for the chat"></textarea></label>
                 <div class="form-columns">

@@ -499,9 +499,8 @@ tbody tr:hover { background: #fcfefb; }
 .static-pill { padding: 3px 8px; gap: 6px; }
 .static-pill .pill-dot { position: static; }
 .chat-link, .run-button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; font-size: 11.5px; text-align: left; }
-.chat-link { color: #405d4c; font-weight: 550; }
+.chat-link { min-width: 24px; color: #405d4c; font-weight: 550; }
 .chat-link:hover { color: #194f32; text-decoration: underline; text-underline-offset: 3px; }
-.chat-link .icon { width: 14px; height: 14px; }
 .run-button {
     border: 1px solid #dce8da;
     color: #315d44;
@@ -608,23 +607,24 @@ tbody tr:hover { background: #fcfefb; }
     box-shadow: 0 5px 18px #20402412;
 }
 .conversation-footer:focus-within { border-color: #97b6a1; }
+.conversation-task { display: flex; align-items: center; gap: 8px; padding: 5px 8px; }
 .task-reference {
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 100%;
-    border-radius: 11px 11px 0 0;
-    padding: 7px 11px;
+    flex: 1;
+    min-width: 0;
+    min-height: 33px;
+    border-radius: 7px;
+    padding: 5px 4px;
     text-align: left;
     font-weight: 600;
     font-size: 12px;
 }
-.task-reference:last-child { border-radius: 11px; }
 .task-reference .truncate { flex: 1; }
 .task-reference:focus-visible { outline-offset: -2px; }
 .task-reference:hover { background: #edf5ec; }
 .task-reference > .icon { color: var(--pine); height: 15px; width: 15px; }
-.task-reference .reference-arrow { width: 12px; height: 12px; }
 .messages { display: flex; flex-direction: column; gap: 20px; margin: 28px 0 24px; flex: 1; }
 .message { display: flex; gap: 10px; align-self: flex-start; max-width: min(96%, 720px); }
 .message > div { min-width: 0; }
@@ -705,7 +705,7 @@ tbody tr:hover { background: #fcfefb; }
 .diff-line[data-kind="hunk"] { background: #eaf1f8; color: #365877; }
 .diff-line[data-kind="note"] { color: var(--muted); }
 .composer { display: flex; align-items: end; gap: 8px; padding: 8px; }
-.task-reference + .composer { border-top: 1px solid var(--line); }
+.conversation-task + .composer { border-top: 1px solid var(--line); }
 .composer textarea { flex: 1; min-width: 0; min-height: 47px; resize: vertical; outline: 0; border: 0; padding: 6px 7px; color: var(--ink); background: transparent; }
 .composer textarea:focus-visible { outline: 0; }
 .conversation-model {
@@ -747,6 +747,7 @@ tbody tr:hover { background: #fcfefb; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px var(--dialog-gutter); border-bottom: 1px solid var(--line); }
 .dialog-heading h2 { font-size: 20px; letter-spacing: -.04em; font-weight: 680; }
 .dialog-form { display: grid; gap: 17px; padding: 21px var(--dialog-gutter) 24px; }
+.dialog-form > .back-button { justify-self: start; margin-bottom: 0; }
 .dialog-form > label:not(.search-input), .form-columns label, .folder-field { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
 .dialog-form input:not([type="radio"]):not([type="checkbox"]), .dialog-form textarea, .dialog-form select {
     min-width: 0;

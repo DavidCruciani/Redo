@@ -419,6 +419,11 @@ Vue.createApp({
             this.dismissDialog();
             this.openChat(chatId);
         },
+        returnToTaskList() {
+            if (this.modal) this.dismissDialog();
+            this.showTab('tasks');
+            this.$nextTick(() => this.$refs.taskListTab?.focus({ preventScroll: true }));
+        },
         openSearch() {
             this.setModal({ type: 'search', query: '' });
         },
