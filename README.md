@@ -30,7 +30,7 @@ Open **LLM settings** and choose a provider, model, and effort level for new cha
 
 1. For Codex or Claude Code, create a project and use **Browse** next to **Local folder** to choose where the CLI should work.
 2. Add a task and choose **Run with** the selected provider. The task title and description start a new chat. Open its linked chat to send follow-ups.
-3. Redo moves a new task to **Ongoing** during the turn and to **Under review** when it succeeds. Set the task to **Closed** when your review is complete.
+3. Redo moves a new task to **Ongoing** during the turn and to **Under review** when it succeeds. Set the task to **Closed** after review to move it to the project’s **Closed tasks** tab.
 
 After Codex or Claude Code changes files, open **Changed files** at the bottom of the chat and select a file to see its diff. Redo captures the before and after state of the project folder for each turn and saves the diffs with the chat. Git projects include tracked files and new files Git does not ignore.
 

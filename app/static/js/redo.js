@@ -4,6 +4,7 @@ const statuses = [
     { id: 'review', label: 'Under review' },
     { id: 'closed', label: 'Closed' },
 ];
+const openStatuses = statuses.filter(status => status.id !== 'closed');
 const colors = [
     { id: 'pine', label: 'Pine' },
     { id: 'iris', label: 'Iris' },
@@ -55,7 +56,7 @@ Vue.createApp({
     delimiters: ['[[', ']]'],
     data() {
         return {
-            statuses, colors, changeLabels, selectedChanges: null,
+            statuses, openStatuses, colors, changeLabels, selectedChanges: null,
             projects: [], project: null, tasks: [], chats: [], chat: null,
             tab: 'tasks', chatBackTab: 'chats', query: '', filter: '',
             loading: true, loadError: '', llm: null,
@@ -76,9 +77,13 @@ Vue.createApp({
             for (const task of this.tasks) counts[task.status]++;
             return counts;
         },
+        tasksInView() {
+            const closed = this.tab === 'closed';
+            return this.tasks.filter(task => (task.status === 'closed') === closed);
+        },
         visibleTasks() {
             const query = this.query.trim().toLowerCase();
-            return this.tasks.filter(task =>
+            return this.tasksInView.filter(task =>
                 (!this.filter || task.status === this.filter) &&
                 [task.title, task.description, task.chat_title].some(text => text?.toLowerCase().includes(query))
             );
@@ -179,7 +184,8 @@ Vue.createApp({
             this.chat = null;
             this.filter = '';
             this.query = '';
-            this.tab = params.get('view') === 'chats' ? 'chats' : 'tasks';
+            const view = params.get('view');
+            this.tab = view === 'chats' || view === 'closed' ? view : 'tasks';
             if (!await this.refresh(params.get('project')) || navigationId !== this.navigationId) return;
             const chatId = Number(params.get('chat'));
             if (this.chats.some(item => item.id === chatId)) await this.openChat(chatId, false);
@@ -187,7 +193,7 @@ Vue.createApp({
         writeLocation() {
             const params = new URLSearchParams();
             if (this.project) params.set('project', this.project.id);
-            if (this.tab === 'chats') params.set('view', 'chats');
+            if (this.tab !== 'tasks') params.set('view', this.tab);
             if (this.chat) params.set('chat', this.chat.id);
             const next = '/' + (params.size ? '?' + params : '');
             if (next !== location.pathname + location.search) history.pushState(null, '', next);
@@ -207,6 +213,10 @@ Vue.createApp({
         },
         showTab(tab) {
             this.navigationId++;
+            if (this.tab !== tab && (this.tab === 'closed' || tab === 'closed')) {
+                this.filter = '';
+                this.query = '';
+            }
             this.tab = tab;
             this.chat = null;
             this.reply = '';
@@ -254,10 +264,14 @@ Vue.createApp({
         async changeStatus(task, event) {
             const select = event.target;
             const status = select.value;
+            const previousStatus = task.status;
             select.disabled = true;
             try {
                 const saved = await request('/tasks/' + task.id, 'PATCH', { status });
-                Object.assign(task, saved);
+                const current = this.taskFor(saved.id);
+                if (current) Object.assign(current, saved);
+                if (saved.status === 'closed') this.notify('Task moved to Closed tasks');
+                else if (previousStatus === 'closed') this.notify('Task reopened');
             } catch (error) {
                 select.value = task.status;
                 this.notify(error.message, true);

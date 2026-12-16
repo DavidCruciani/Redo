@@ -142,20 +142,23 @@
                     <div class="project-tabs">
                         <nav aria-label="Project views">
                             <button :class="{ selected: tab === 'tasks' }" :aria-current="tab === 'tasks' ? 'page' : null" @click="showTab('tasks')">
-                                <svg class="icon"><use href="#list"></use></svg><span>To-do list</span><span class="tab-count">[[ tasks.length ]]</span>
+                                <svg class="icon"><use href="#list"></use></svg><span>To-do list</span><span class="tab-count">[[ tasks.length - counts.closed ]]</span>
                             </button>
                             <button :class="{ selected: tab === 'chats' }" :aria-current="tab === 'chats' ? 'page' : null" @click="showTab('chats')">
                                 <svg class="icon"><use href="#chat"></use></svg><span>Chats</span><span class="tab-count">[[ chats.length ]]</span>
                             </button>
+                            <button :class="{ selected: tab === 'closed' }" :aria-current="tab === 'closed' ? 'page' : null" @click="showTab('closed')">
+                                <svg class="icon"><use href="#closed"></use></svg><span>Closed tasks</span><span class="tab-count">[[ counts.closed ]]</span>
+                            </button>
                         </nav>
-                        <button v-if="tab === 'tasks'" class="primary-button" @click="editTask()">
+                        <button v-if="tab === 'tasks'" class="primary-button" aria-label="Add task" title="Add task" @click="editTask()">
                             <svg class="icon"><use href="#plus"></use></svg><span>Add task</span>
                         </button>
                     </div>
 
-                    <section v-if="tab === 'tasks'" aria-label="To-do list">
-                        <div class="status-grid" aria-label="Filter by status">
-                            <button v-for="status in statuses" :key="status.id" class="status-card"
+                    <section v-if="tab !== 'chats'" :aria-label="tab === 'closed' ? 'Closed tasks' : 'To-do list'">
+                        <div v-if="tab === 'tasks'" class="status-grid" aria-label="Filter by status">
+                            <button v-for="status in openStatuses" :key="status.id" class="status-card"
                                     :class="{ 'is-filtered': filter === status.id }" :aria-pressed="filter === status.id"
                                     @click="filter = filter === status.id ? '' : status.id">
                                 <span class="status-symbol" :data-status="status.id"><svg class="icon"><use :href="'#' + status.id"></use></svg></span>
@@ -164,17 +167,17 @@
                         </div>
 
                         <div class="list-toolbar">
-                            <h2>[[ filter ? statusLabel(filter) + ' tasks' : 'All tasks' ]]</h2>
+                            <h2>[[ tab === 'closed' ? 'Closed tasks' : (filter ? statusLabel(filter) + ' tasks' : 'Open tasks') ]]</h2>
                             <div class="list-tools">
                                 <label class="search-input">
                                     <svg class="icon"><use href="#search"></use></svg>
                                     <input ref="taskSearch" type="search" v-model="query" placeholder="Search tasks…" aria-label="Search tasks">
                                 </label>
-                                <label class="select-filter">
+                                <label v-if="tab === 'tasks'" class="select-filter">
                                     <svg class="icon"><use href="#sliders"></use></svg>
                                     <select v-model="filter" aria-label="Filter tasks by status">
                                         <option value="">All statuses</option>
-                                        <option v-for="status in statuses" :key="status.id" :value="status.id">[[ status.label ]]</option>
+                                        <option v-for="status in openStatuses" :key="status.id" :value="status.id">[[ status.label ]]</option>
                                     </select>
                                     <svg class="icon filter-caret"><use href="#down"></use></svg>
                                 </label>
@@ -227,10 +230,12 @@
                         </div>
                         <div v-else class="empty-state">
                             <span class="empty-icon"><svg class="icon"><use href="#list"></use></svg></span>
-                            <h3>[[ tasks.length ? 'No matching tasks' : 'No tasks yet' ]]</h3>
-                            <p>[[ tasks.length ? 'Try another search or status.' : 'Add a task to plan your work and start a chat.' ]]</p>
-                            <button v-if="tasks.length" class="secondary-button" @click="query = ''; filter = ''">Clear filters</button>
-                            <button v-else class="primary-button" @click="editTask()">Add task</button>
+                            <h3>[[ tasksInView.length ? 'No matching tasks' : (tab === 'closed' ? 'No closed tasks' : 'No open tasks') ]]</h3>
+                            <p v-if="tasksInView.length">Try another search or clear the filters.</p>
+                            <p v-else-if="tab === 'closed'">Tasks appear here when you mark them closed.</p>
+                            <p v-else>Add a task to plan your work and start a chat.</p>
+                            <button v-if="tasksInView.length" class="secondary-button" @click="query = ''; filter = ''">Clear filters</button>
+                            <button v-else-if="tab === 'tasks'" class="primary-button" @click="editTask()">Add task</button>
                         </div>
                     </section>
 
@@ -263,7 +268,7 @@
 
                 <section v-else class="conversation" :aria-label="providerLabel(chat.provider) + ' conversation'">
                     <button class="back-button" @click="showTab(chatBackTab)">
-                        <svg class="icon"><use href="#left"></use></svg>[[ chatBackTab === 'tasks' ? 'To-do list' : 'Project chats' ]]
+                        <svg class="icon"><use href="#left"></use></svg>[[ chatBackTab === 'closed' ? 'Closed tasks' : (chatBackTab === 'tasks' ? 'To-do list' : 'Project chats') ]]
                     </button>
                     <div class="conversation-heading">
                         <span class="chat-list-icon"><svg class="icon"><use href="#chat"></use></svg></span>

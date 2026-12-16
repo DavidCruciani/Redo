@@ -392,7 +392,7 @@ kbd {
 [data-status="review"] { --status-ink: #886018; --status-bg: #fbf1db; --status-dot: #bb8b37; }
 [data-status="closed"] { --status-ink: #34704d; --status-bg: #e6f2e7; --status-dot: #57996e; }
 
-.status-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .status-card {
     display: flex;
     align-items: center;
@@ -848,11 +848,14 @@ tbody tr:hover { background: #fcfefb; }
     .project-tabs { height: 58px; margin-bottom: 15px; }
     .project-tabs nav { gap: 10px; }
     .project-tabs nav button { gap: 5px; font-size: 12px; padding-inline: 0; }
-    .project-tabs nav .icon { width: 14px; height: 14px; }
+    .project-tabs nav .icon, .project-tabs > .primary-button span { display: none; }
+    .project-tabs > .primary-button { flex: none; width: 36px; padding: 0; }
     .tab-count { min-width: 15px; height: 16px; }
-    .status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .status-card { min-height: 58px; }
-    .status-symbol { height: 30px; width: 30px; }
+    .status-grid { gap: 8px; }
+    .status-card { min-height: 58px; padding-inline: 8px; gap: 5px; }
+    .status-symbol { height: 24px; width: 24px; }
+    .status-symbol .icon { height: 15px; width: 15px; }
+    .status-summary { font-size: 11px; }
     .status-summary strong { font-size: 20px; }
     .list-toolbar { flex-wrap: wrap; margin-top: 18px; }
     .list-toolbar h2 { font-size: 17px; }
