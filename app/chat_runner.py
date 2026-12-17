@@ -4,9 +4,11 @@ import json
 import os
 import signal
 import subprocess
+from html import escape
+from shutil import which
 from tempfile import TemporaryFile
 from threading import Thread, Timer
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import requests
 from flask import current_app
@@ -245,10 +247,36 @@ def _finish_turn(chat_id, task_id, previous_status, error):
     chat.state = "failed" if error else "idle"
     chat.error = error
     chat.updated_at = utc_now()
-    if task_id is not None and (not error or previous_status):
-        db.session.execute(
-            update(Task)
-            .where(Task.id == task_id, Task.chat_id == chat_id, Task.status == "ongoing")
-            .values(status=(previous_status or "ongoing") if error else "review")
-        )
+    notification = None
+    if task_id is not None:
+        chat.unread_completion_id = uuid4().hex
+        if not error or previous_status:
+            db.session.execute(
+                update(Task)
+                .where(Task.id == task_id, Task.chat_id == chat_id, Task.status == "ongoing")
+                .values(status=(previous_status or "ongoing") if error else "review")
+            )
+        task = chat.task
+        title = task.title if task and task.id == task_id else chat.title
+        provider = PROVIDERS[chat.provider]
+        summary = f"{provider} task failed" if error else f"{provider} finished a task"
+        notification = (summary, title)
+
     db.session.commit()
+    if notification:
+        _notify_desktop(*notification)
+
+
+def _notify_desktop(summary, title):
+    notifier = which("notify-send")
+    if not notifier:
+        return
+
+    body = escape(title.replace("\0", "\ufffd"), quote=False)
+    try:
+        subprocess.run(
+            [notifier, "--app-name=Redo", "--", summary, body],
+            check=True, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        current_app.logger.warning("Could not send the Redo desktop notification.")

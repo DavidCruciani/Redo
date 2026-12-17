@@ -40,6 +40,7 @@ class CodexChat(db.Model):
     state = db.Column(db.String(12), nullable=False, default="idle")
     error = db.Column(db.Text, nullable=False, default="")
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    unread_completion_id = db.Column(db.String(32))
     messages = db.relationship("ChatMessage", order_by="ChatMessage.id")
     llm = db.relationship("ChatModel", uselist=False, lazy="joined")
     change_sets = db.relationship("ChatChangeSet", order_by=lambda: ChatChangeSet.id.desc())
@@ -65,6 +66,7 @@ class CodexChat(db.Model):
             "provider": self.provider, "model": self.model, "effort": self.effort,
         }
         if include_messages:
+            data["unread_completion_id"] = self.unread_completion_id
             data["is_example"] = self.state == "example"
             data["change_sets"] = [changes.as_dict() for changes in self.change_sets]
             data["messages"] = [

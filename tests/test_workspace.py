@@ -1,7 +1,16 @@
 import subprocess
 import sys
 
+import pytest
+
+from app import db
 from app.chat_runner import _finish_turn, _run_turn
+from app.db_class.workspace import ChatMessage, CodexChat, Project, Task
+
+
+@pytest.fixture(autouse=True)
+def disable_desktop_notifications(monkeypatch):
+    monkeypatch.setattr("app.chat_runner.which", lambda _command: None)
 
 
 def test_folder_browser_navigates_and_saves_a_local_directory(client, tmp_path):
@@ -28,6 +37,45 @@ def test_folder_browser_navigates_and_saves_a_local_directory(client, tmp_path):
     project = client.post("/workspace/projects", json={"name": "Project", "directory": nested["path"]})
     assert project.status_code == 201
     assert project.get_json()["directory"] == str(child)
+
+
+def test_task_responses_include_only_tasks_with_assistant_replies_across_projects(app, client):
+    response_url = "/workspace?view=responses"
+    assert client.get(response_url).json["response_groups"] == []
+
+    with app.app_context():
+        zulu, alpha, empty = Project(name="Zulu"), Project(name="alpha"), Project(name="Empty")
+        db.session.add_all([zulu, alpha, empty])
+        db.session.flush()
+
+        def chat(project, title, *messages):
+            return CodexChat(project_id=project.id, title=title, messages=[
+                ChatMessage(role=role, text=text) for role, text in messages
+            ])
+
+        answered = chat(alpha, "Conversation", ("user", "Please review"),
+                        ("assistant", "Looks good"), ("assistant", "One more thing"))
+        closed = chat(zulu, "Closed conversation", ("assistant", "Finished"))
+        waiting = chat(empty, "Waiting", ("user", "Can you help?"), ("assistant", " \t\n"))
+        db.session.add_all([
+            Task(project_id=alpha.id, title="Review notes", chat=answered),
+            Task(project_id=zulu.id, title="Archived task", status="closed", chat=closed),
+            Task(project_id=empty.id, title="Waiting for a reply", status="review", chat=waiting),
+            Task(project_id=alpha.id, title="No linked chat"),
+            chat(empty, "Standalone chat", ("assistant", "An unlinked reply")),
+        ])
+        db.session.flush()
+        waiting_project_id, answered_chat_id = empty.id, answered.id
+        db.session.commit()
+
+    state = client.get(f"{response_url}&project={waiting_project_id}").json
+    assert state["project"]["id"] == waiting_project_id
+    groups = state["response_groups"]
+    assert [group["project"]["name"] for group in groups] == ["alpha", "Zulu"]
+    assert [[task["title"] for task in group["tasks"]] for group in groups] == [["Review notes"], ["Archived task"]]
+    assert groups[0]["tasks"][0]["chat_id"] == answered_chat_id
+    assert groups[1]["tasks"][0]["status"] == "closed"
+    assert client.get("/responses").status_code == 200
 
 
 def test_task_run_reuses_its_chat_and_preserves_a_manual_close(app, client, monkeypatch, tmp_path):
@@ -68,6 +116,78 @@ def test_task_run_reuses_its_chat_and_preserves_a_manual_close(app, client, monk
     saved_task = client.get(state_url).get_json()["tasks"][0]
     assert saved_task["chat_id"] == chat_id
     assert saved_task["status"] == "closed"
+
+
+def test_task_turns_notify_the_desktop_when_they_finish(app, client, monkeypatch, tmp_path):
+    app.config["REDO_CODEX_BIN"] = sys.executable
+    monkeypatch.setattr("app.workspace.launch_turn", lambda *args: None)
+    monkeypatch.setattr("app.chat_runner.which", lambda command: "/usr/bin/" + command)
+    notifications = []
+
+    def send_notification(command, **_kwargs):
+        notifications.append(command[3:])
+        if command[3] == "Codex finished a task":
+            raise OSError("Desktop notification service is unavailable")
+
+    monkeypatch.setattr("app.chat_runner.subprocess.run", send_notification)
+    project_id = client.post("/workspace/projects", json={"name": "Project", "directory": str(tmp_path)}).json["id"]
+    task_id = client.post(f"/workspace/projects/{project_id}/tasks", json={"title": "Review <docs> & examples"}).json["id"]
+    run_url = f"/workspace/tasks/{task_id}/run"
+    chat_id = client.post(run_url).json["id"]
+    chat_url = f"/workspace/chats/{chat_id}"
+    assert client.post(run_url).status_code == 200
+    assert notifications == []
+
+    with app.app_context():
+        _finish_turn(chat_id, task_id, "created", "Provider failed")
+    assert notifications == [["Codex task failed", "Review &lt;docs&gt; &amp; examples"]]
+    assert client.get(chat_url).json["state"] == "failed"
+
+    assert client.post(chat_url + "/messages", json={"retry": True}).status_code == 202
+    with app.app_context():
+        _finish_turn(chat_id, task_id, "created", "")
+    assert notifications[-1] == ["Codex finished a task", "Review &lt;docs&gt; &amp; examples"]
+    assert len(notifications) == 2
+    assert client.get(chat_url).json["state"] == "idle"
+    assert client.get(f"/workspace?project={project_id}").json["tasks"][0]["status"] == "review"
+
+
+def test_unread_task_results_accumulate_across_projects_and_acknowledge_one_version(app, client, monkeypatch, tmp_path):
+    app.config["REDO_CODEX_BIN"] = sys.executable
+    monkeypatch.setattr("app.workspace.launch_turn", lambda *args: None)
+    unread_url = "/workspace/task-completions"
+
+    def run_task(project_name):
+        project = client.post("/workspace/projects", json={"name": project_name, "directory": str(tmp_path)}).json
+        task = client.post(f"/workspace/projects/{project['id']}/tasks", json={"title": "Review the docs"}).json
+        chat = client.post(f"/workspace/tasks/{task['id']}/run").json
+        return project["id"], task["id"], chat["id"]
+
+    first_project, first_task, first_chat = run_task("First project")
+    second_project, second_task, second_chat = run_task("Second project")
+    assert client.get(unread_url).json == []
+
+    with app.app_context():
+        _finish_turn(first_chat, first_task, "created", "Provider failed")
+        _finish_turn(second_chat, second_task, "created", "")
+    assert {(item["chat_id"], item["project_id"]) for item in client.get(unread_url).json} == {
+        (first_chat, first_project), (second_chat, second_project),
+    }
+
+    chat_url = f"/workspace/chats/{first_chat}"
+    old_completion = client.get(chat_url).json["unread_completion_id"]
+    assert client.post(chat_url + "/messages", json={"retry": True}).status_code == 202
+    with app.app_context():
+        _finish_turn(first_chat, first_task, "created", "")
+    new_completion = client.get(chat_url).json["unread_completion_id"]
+    assert new_completion and new_completion != old_completion
+
+    seen_url = chat_url + "/completion/seen"
+    assert len(client.post(seen_url, json={"completion_id": old_completion}).json) == 2
+    other_result = [{"chat_id": second_chat, "project_id": second_project}]
+    assert client.post(seen_url, json={"completion_id": new_completion}).json == other_result
+    assert client.post(seen_url, json={"completion_id": new_completion}).json == other_result
+    assert client.get(chat_url).json["unread_completion_id"] is None
 
 
 def test_task_details_dates_track_edits_but_not_noop_saves(client):

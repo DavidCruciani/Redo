@@ -32,6 +32,10 @@ Open **LLM settings** and choose a provider, model, and effort level for new cha
 2. Add a task and choose **Run with** the selected provider. The task title and description start a new chat. Open its linked chat to send follow-ups.
 3. Redo moves a new task to **Ongoing** during the turn and to **Under review** when it succeeds. Set the task to **Closed** after review to move it to the project’s **Closed tasks** tab.
 
+On Linux, Redo sends a desktop notification when a task run or a follow-up in its linked chat succeeds or fails. Start Redo in a desktop session with `notify-send` installed. You can close the browser tab while the turn runs.
+
+The Redo browser tab and the **Task responses** link show how many chats have unread task results across your projects. View the finished turn in its chat to clear its count.
+
 After Codex or Claude Code changes files, open **Changed files** at the bottom of the chat and select a file to see its diff. Redo captures the before and after state of the project folder for each turn and saves the diffs with the chat. Git projects include tracked files and new files Git does not ignore.
 
 Run Redo as a single local process. Redo stores project tasks and chat history in SQLite. Codex uses its workspace-write sandbox, and Claude Code uses its `acceptEdits` permissions.

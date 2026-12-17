@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, jsonify, request
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
@@ -118,13 +118,39 @@ def workspace_data():
             select(CodexChat).where(CodexChat.project_id == project.id)
             .order_by(CodexChat.updated_at.desc(), CodexChat.id.desc())
         ).all()
-    return jsonify(
+    state = dict(
         projects=[item.as_dict() for item in projects],
         project=project.as_dict() if project else None,
         tasks=[task.as_dict() for task in tasks],
         chats=[chat.as_dict() for chat in chats],
         llm=settings_data(llm_settings()),
     )
+    if request.args.get("view") == "responses":
+        state["response_groups"] = _task_response_groups()
+    return jsonify(state)
+
+
+def _task_response_groups():
+    has_response = select(ChatMessage.id).where(
+        ChatMessage.chat_id == CodexChat.id,
+        ChatMessage.role == "assistant",
+        func.trim(ChatMessage.text, " \t\r\n") != "",
+    ).exists()
+    rows = db.session.execute(
+        select(Project, Task.id, Task.title, Task.status, CodexChat.id, CodexChat.title)
+        .join(Task, Task.project_id == Project.id)
+        .join(CodexChat, (CodexChat.id == Task.chat_id) & (CodexChat.project_id == Project.id))
+        .where(has_response)
+        .order_by(func.lower(Project.name), Project.id, CodexChat.updated_at.desc(), Task.id.desc())
+    )
+    groups = {}
+    for project, task_id, title, status, chat_id, chat_title in rows:
+        group = groups.setdefault(project.id, {"project": project.as_dict(), "tasks": []})
+        group["tasks"].append({
+            "id": task_id, "title": title, "status": status,
+            "chat_id": chat_id, "chat_title": chat_title,
+        })
+    return list(groups.values())
 
 
 @workspace_blueprint.patch("/llm/settings")
@@ -327,6 +353,26 @@ def _new_chat(project, title):
 @workspace_blueprint.get("/chats/<int:chat_id>")
 def read_chat(chat_id):
     return jsonify(db.get_or_404(CodexChat, chat_id).as_dict(include_messages=True))
+
+
+@workspace_blueprint.get("/task-completions")
+def unread_task_completions():
+    chats = db.session.execute(
+        select(CodexChat.id, CodexChat.project_id).where(CodexChat.unread_completion_id.is_not(None))
+    )
+    return jsonify([{"chat_id": chat_id, "project_id": project_id} for chat_id, project_id in chats])
+
+
+@workspace_blueprint.post("/chats/<int:chat_id>/completion/seen")
+def acknowledge_task_completion(chat_id):
+    completion_id = _text(_payload(), "completion_id", 32, required=True)
+    db.session.execute(
+        update(CodexChat)
+        .where(CodexChat.id == chat_id, CodexChat.unread_completion_id == completion_id)
+        .values(unread_completion_id=None)
+    )
+    db.session.commit()
+    return unread_task_completions()
 
 
 @workspace_blueprint.get("/chats/<int:chat_id>/changes/<int:file_id>")

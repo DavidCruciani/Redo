@@ -12,9 +12,11 @@ const colors = [
     { id: 'lake', label: 'Lake' },
 ];
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
+const workspaceTitle = document.title;
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const datedYear = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const changeLabels = { added: 'Added', modified: 'Modified', deleted: 'Deleted' };
+const responsesPath = '/responses';
 
 function diffRows(patch) {
     let before = 0;
@@ -58,9 +60,11 @@ Vue.createApp({
         return {
             statuses, openStatuses, colors, changeLabels, selectedChanges: null,
             projects: [], project: null, tasks: [], chats: [], chat: null,
+            responseGroups: null,
             tab: 'tasks', chatBackTab: 'chats', query: '', filter: '',
             loading: true, loadError: '', llm: null,
             requestId: 0, navigationId: 0, timer: null, polling: false,
+            unreadCompletions: [], syncingCompletions: false,
             modal: null, folderBrowser: null, busy: false, sidebarOpen: false, runningTask: null,
             savingTaskStatus: {},
             reply: '', sending: false, toastMessage: '', toastError: false, toastTimer: null,
@@ -68,6 +72,12 @@ Vue.createApp({
         };
     },
     computed: {
+        unreadChatIds() {
+            return new Set(this.unreadCompletions.map(item => item.chat_id));
+        },
+        unreadProjectIds() {
+            return new Set(this.unreadCompletions.map(item => item.project_id));
+        },
         defaultProvider() {
             return this.llm?.provider || 'codex';
         },
@@ -95,6 +105,14 @@ Vue.createApp({
         },
         linkedTask() {
             return this.taskFor(this.chat?.task_id);
+        },
+        showingResponses() {
+            return this.tab === 'responses' && !this.chat;
+        },
+        chatBackLabel() {
+            return {
+                tasks: 'To-do list', chats: 'Project chats', closed: 'Closed tasks', responses: 'Task responses',
+            }[this.chatBackTab];
         },
         detailTask() {
             return this.modal?.type === 'task-details' ? this.taskFor(this.modal.id) || this.modal.data : null;
@@ -142,6 +160,18 @@ Vue.createApp({
         },
     },
     watch: {
+        tab() {
+            this.updatePageTitle();
+        },
+        unreadCompletions() {
+            this.updatePageTitle();
+        },
+        'chat.unread_completion_id': {
+            flush: 'post',
+            handler(completionId) {
+                if (completionId) this.syncTaskCompletions();
+            },
+        },
         'chat.id': {
             flush: 'post',
             handler(_id, _previousId, onCleanup) {
@@ -158,15 +188,24 @@ Vue.createApp({
     },
     mounted() {
         this.readLocation();
+        this.syncTaskCompletions();
         window.addEventListener('popstate', this.readLocation);
         window.addEventListener('keydown', this.handleShortcut);
-        this.timer = window.setInterval(this.poll, 5000);
+        window.addEventListener('focus', this.syncTaskCompletions);
+        document.addEventListener('visibilitychange', this.syncTaskCompletions);
+        this.timer = window.setInterval(async () => {
+            await this.poll();
+            this.syncTaskCompletions();
+        }, 5000);
     },
     beforeUnmount() {
         window.removeEventListener('popstate', this.readLocation);
         window.removeEventListener('keydown', this.handleShortcut);
+        window.removeEventListener('focus', this.syncTaskCompletions);
+        document.removeEventListener('visibilitychange', this.syncTaskCompletions);
         window.clearInterval(this.timer);
         window.clearTimeout(this.toastTimer);
+        document.title = workspaceTitle;
     },
     methods: {
         providerLabel(id = this.defaultProvider) {
@@ -189,16 +228,25 @@ Vue.createApp({
         fullDate(value) {
             return new Date(value).toLocaleString();
         },
+        updatePageTitle() {
+            const title = this.tab === 'responses' ? 'Redo — Task responses' : workspaceTitle;
+            const count = this.unreadCompletions.length;
+            document.title = count ? `(${count}) ${title}` : title;
+        },
         async refresh(id = this.project?.id) {
             const requestId = ++this.requestId;
+            const params = new URLSearchParams();
+            if (id) params.set('project', id);
+            if (this.showingResponses) params.set('view', 'responses');
             try {
-                const state = await request(id ? '?project=' + id : '');
+                const state = await request(params.size ? '?' + params : '');
                 if (requestId !== this.requestId) return false;
                 this.projects = state.projects;
                 this.project = state.project;
                 this.tasks = state.tasks;
                 this.chats = state.chats;
                 this.llm = state.llm;
+                if (state.response_groups) this.responseGroups = state.response_groups;
                 this.loadError = '';
                 return true;
             } catch (error) {
@@ -216,7 +264,8 @@ Vue.createApp({
             this.filter = '';
             this.query = '';
             const view = params.get('view');
-            this.tab = view === 'chats' || view === 'closed' ? view : 'tasks';
+            if (location.pathname === responsesPath) this.tab = 'responses';
+            else this.tab = view === 'chats' || view === 'closed' ? view : 'tasks';
             if (!await this.refresh(params.get('project')) || navigationId !== this.navigationId) return;
             const chatId = Number(params.get('chat'));
             if (this.chats.some(item => item.id === chatId)) await this.openChat(chatId, false);
@@ -224,10 +273,14 @@ Vue.createApp({
         writeLocation() {
             const params = new URLSearchParams();
             if (this.project) params.set('project', this.project.id);
-            if (this.tab !== 'tasks') params.set('view', this.tab);
+            if (this.tab === 'chats' || this.tab === 'closed') params.set('view', this.tab);
             if (this.chat) params.set('chat', this.chat.id);
-            const next = '/' + (params.size ? '?' + params : '');
+            const path = this.tab === 'responses' ? responsesPath : '/';
+            const next = path + (params.size ? '?' + params : '');
             if (next !== location.pathname + location.search) history.pushState(null, '', next);
+        },
+        responseChatUrl(projectId, chatId) {
+            return responsesPath + '?' + new URLSearchParams({ project: projectId, chat: chatId });
         },
         async selectProject(id) {
             const navigationId = ++this.navigationId;
@@ -253,6 +306,11 @@ Vue.createApp({
             this.reply = '';
             this.sidebarOpen = false;
             this.writeLocation();
+            if (this.showingResponses) {
+                this.loading = true;
+                this.refresh();
+                this.$nextTick(() => this.$refs.responseHeading?.focus({ preventScroll: true }));
+            }
             window.scrollTo(0, 0);
         },
         async openChat(id, updateLocation = true) {
@@ -282,11 +340,32 @@ Vue.createApp({
                 behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
             });
         },
+        async syncTaskCompletions() {
+            if (this.syncingCompletions) return;
+            this.syncingCompletions = true;
+            const chat = this.chat;
+            const completionId = chat?.unread_completion_id;
+            try {
+                if (completionId && !document.hidden && document.hasFocus()) {
+                    this.unreadCompletions = await request('/chats/' + chat.id + '/completion/seen', 'POST', {
+                        completion_id: completionId,
+                    });
+                    chat.unread_completion_id = null;
+                } else {
+                    this.unreadCompletions = await request('/task-completions');
+                }
+            } catch {
+                // Keep the last count and retry on the next poll.
+            } finally {
+                this.syncingCompletions = false;
+            }
+        },
         async poll() {
             if (this.polling || this.loading) return;
             const chatId = this.chat?.id;
             const navigationId = this.navigationId;
-            if (this.chat?.state !== 'running' && !this.chats.some(item => item.state === 'running')) return;
+            if (!this.showingResponses && this.chat?.state !== 'running' &&
+                !this.chats.some(item => item.state === 'running')) return;
             this.polling = true;
             try {
                 if (this.chat?.state === 'running') {

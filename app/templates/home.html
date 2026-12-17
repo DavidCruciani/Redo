@@ -54,6 +54,13 @@
                 <button class="nav-search" @click="openSearch">
                     <svg class="icon"><use href="#search"></use></svg><span>Search workspace</span><kbd>⌘ K</kbd>
                 </button>
+                <a class="nav-search" href="{{ url_for('home.responses') }}" :aria-current="showingResponses ? 'page' : null"
+                   @click.left.exact.prevent="showTab('responses')">
+                    <svg class="icon" aria-hidden="true"><use href="#chat"></use></svg><span>Task responses</span>
+                    <span v-if="unreadCompletions.length" class="tab-count">
+                        [[ unreadCompletions.length ]]<span class="sr-only"> unread task results</span>
+                    </span>
+                </a>
             </div>
 
             <nav class="project-nav" aria-label="Projects and chats">
@@ -70,6 +77,9 @@
                             <svg class="icon"><use href="#folder"></use></svg>
                         </span>
                         <span class="truncate">[[ item.name ]]</span>
+                        <span v-if="unreadProjectIds.has(item.id)" class="connection-dot unread-result" title="Unread task results">
+                            <span class="sr-only">Unread task results</span>
+                        </span>
                         <svg class="icon project-caret"><use :href="project?.id === item.id ? '#down' : '#chevron'"></use></svg>
                     </button>
                     <div v-if="project?.id === item.id && chats.length" class="sidebar-chats">
@@ -77,6 +87,9 @@
                                 :class="{ active: chat?.id === itemChat.id }" @click="openChat(itemChat.id)" :title="itemChat.title">
                             <svg class="icon"><use href="#chat"></use></svg><span class="truncate">[[ itemChat.title ]]</span>
                             <span v-if="itemChat.state === 'running'" class="connection-dot connected"></span>
+                            <span v-if="unreadChatIds.has(itemChat.id)" class="connection-dot unread-result" title="Unread task result">
+                                <span class="sr-only">Unread task result</span>
+                            </span>
                         </button>
                         <button v-if="chats.length > 5" class="sidebar-chat more-chats" @click="showTab('chats')">View all chats</button>
                     </div>
@@ -102,15 +115,18 @@
                         <svg class="icon"><use href="#menu"></use></svg>
                     </button>
                     <svg class="icon breadcrumb-folder"><use href="#folder"></use></svg>
-                    <span class="breadcrumb-root">Projects</span>
-                    <svg v-if="project" class="icon breadcrumb-arrow"><use href="#chevron"></use></svg>
-                    <button v-if="project" class="breadcrumb-project truncate" @click="showTab('tasks')">[[ project.name ]]</button>
+                    <span v-if="showingResponses" class="breadcrumb-project truncate">Workspace</span>
+                    <template v-else>
+                        <span class="breadcrumb-root">Projects</span>
+                        <svg v-if="project" class="icon breadcrumb-arrow"><use href="#chevron"></use></svg>
+                        <button v-if="project" class="breadcrumb-project truncate" @click="showTab('tasks')">[[ project.name ]]</button>
+                    </template>
                 </div>
                 <div class="topbar-actions">
                     <button class="settings-button" aria-label="LLM settings" :disabled="!llm" @click="openLLMSettings">
                         <svg class="icon"><use href="#spark"></use></svg><span>LLM settings</span>
                     </button>
-                    <button v-if="project" class="settings-button" aria-label="Project settings" @click="editProject(project)">
+                    <button v-if="project && !showingResponses" class="settings-button" aria-label="Project settings" @click="editProject(project)">
                         <svg class="icon"><use href="#sliders"></use></svg><span>Project settings</span>
                     </button>
                 </div>
@@ -118,7 +134,43 @@
 
             <main class="workspace" id="workspace">
                 <p v-if="loadError" class="error-banner" role="alert">[[ loadError ]] <button class="text-button" @click="refresh()">Retry</button></p>
-                <p v-if="loading && !project" class="loading-text">Loading workspace…</p>
+                <section v-if="showingResponses" class="responses" aria-labelledby="responses-title">
+                    <h1 id="responses-title" ref="responseHeading" tabindex="-1">Task responses</h1>
+                    <p v-if="responseGroups === null && loading" class="loading-text" role="status">Loading task responses…</p>
+                    <section v-for="group in responseGroups" :key="group.project.id" class="response-group"
+                             :aria-labelledby="'response-project-' + group.project.id">
+                        <h2 :id="'response-project-' + group.project.id">
+                            <span class="folder-icon" :data-color="group.project.color">
+                                <svg class="icon" aria-hidden="true"><use href="#folder"></use></svg>
+                            </span>
+                            [[ group.project.name ]]
+                        </h2>
+                        <ul class="chat-list">
+                            <li v-for="task in group.tasks" :key="task.id">
+                                <a :href="responseChatUrl(group.project.id, task.chat_id)">
+                                    <span class="chat-list-icon"><svg class="icon" aria-hidden="true"><use href="#chat"></use></svg></span>
+                                    <span class="chat-list-label">
+                                        <strong><span class="sr-only">Open chat for </span>[[ task.title ]]</strong>
+                                        <span v-if="task.chat_title !== task.title" class="truncate">[[ task.chat_title ]]</span>
+                                    </span>
+                                    <span class="status-pill static-pill" :data-status="task.status">
+                                        <span class="pill-dot"></span>[[ statusLabel(task.status) ]]
+                                    </span>
+                                    <span v-if="unreadChatIds.has(task.chat_id)" class="connection-dot unread-result" title="Unread task result">
+                                        <span class="sr-only">Unread task result</span>
+                                    </span>
+                                    <svg class="icon" aria-hidden="true"><use href="#chevron"></use></svg>
+                                </a>
+                            </li>
+                        </ul>
+                    </section>
+                    <div v-if="responseGroups?.length === 0 && !loadError" class="empty-state">
+                        <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#chat"></use></svg></span>
+                        <h2>No task responses yet</h2>
+                        <p>Tasks appear here when an assistant replies in their linked chat.</p>
+                    </div>
+                </section>
+                <p v-else-if="loading && !project" class="loading-text">Loading workspace…</p>
                 <section v-else-if="!project" class="empty-state">
                     <h1>Start a project</h1>
                     <p>Create a project to organize tasks and chats.</p>
@@ -278,6 +330,9 @@
                                         <span class="pill-dot"></span>[[ statusLabel(taskFor(item.task_id).status) ]]
                                     </span>
                                     <time :datetime="item.updated_at">[[ formatDate(item.updated_at) ]]</time>
+                                    <span v-if="unreadChatIds.has(item.id)" class="connection-dot unread-result" title="Unread task result">
+                                        <span class="sr-only">Unread task result</span>
+                                    </span>
                                     <svg class="icon"><use href="#chevron"></use></svg>
                                 </button>
                             </li>
@@ -293,7 +348,7 @@
 
                 <section v-else class="conversation" :aria-label="providerLabel(chat.provider) + ' conversation'">
                     <button class="back-button" @click="showTab(chatBackTab)">
-                        <svg class="icon"><use href="#left"></use></svg>[[ chatBackTab === 'closed' ? 'Closed tasks' : (chatBackTab === 'tasks' ? 'To-do list' : 'Project chats') ]]
+                        <svg class="icon"><use href="#left"></use></svg>[[ chatBackLabel ]]
                     </button>
                     <div class="conversation-heading">
                         <span class="chat-list-icon"><svg class="icon"><use href="#chat"></use></svg></span>

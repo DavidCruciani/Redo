@@ -9,6 +9,7 @@ home_blueprint = Blueprint(
     static_folder='static'
 )
 
+@home_blueprint.get("/responses", endpoint="responses")
 @home_blueprint.route("/")
 def home():
     require_local()
