@@ -64,6 +64,7 @@ Vue.createApp({
             modal: null, folderBrowser: null, busy: false, sidebarOpen: false, runningTask: null,
             savingTaskStatus: {},
             reply: '', sending: false, toastMessage: '', toastError: false, toastTimer: null,
+            showJumpToBottom: false,
         };
     },
     computed: {
@@ -138,6 +139,21 @@ Vue.createApp({
                 ...this.chats.map(chat => ({ ...chat, type: 'chat' })),
             ].filter(item => item.title.toLowerCase().includes(query) ||
                 item.description?.toLowerCase().includes(query)).slice(0, 10);
+        },
+    },
+    watch: {
+        'chat.id': {
+            flush: 'post',
+            handler(_id, _previousId, onCleanup) {
+                this.showJumpToBottom = false;
+                const end = this.$refs.chatEnd;
+                if (!end) return;
+                const observer = new IntersectionObserver(([entry]) => {
+                    this.showJumpToBottom = !entry.isIntersecting;
+                });
+                observer.observe(end);
+                onCleanup(() => observer.disconnect());
+            },
         },
     },
     mounted() {
@@ -254,6 +270,17 @@ Vue.createApp({
             } catch (error) {
                 if (navigationId === this.navigationId) this.notify(error.message, true);
             }
+        },
+        jumpToBottom(event) {
+            if (event.detail === 0) {
+                const composer = this.$refs.composerInput;
+                const focusTarget = composer && !composer.disabled ? composer : this.$refs.chatMessages;
+                focusTarget.focus({ preventScroll: true });
+            }
+            window.scrollTo({
+                top: document.scrollingElement.scrollHeight,
+                behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+            });
         },
         async poll() {
             if (this.polling || this.loading) return;

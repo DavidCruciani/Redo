@@ -303,7 +303,7 @@
                             <p v-if="chat.directory">[[ chat.directory ]]</p>
                         </div>
                     </div>
-                    <div class="messages" role="log" aria-label="Chat messages">
+                    <div ref="chatMessages" class="messages" role="log" aria-label="Chat messages" tabindex="-1">
                         <article v-for="message in chat.messages" :key="message.id" class="message" :class="message.role">
                             <span v-if="message.role === 'assistant'" class="message-icon"><svg class="icon"><use href="#spark"></use></svg></span>
                             <div><strong>[[ message.role === 'assistant' ? providerLabel(chat.provider) : 'You' ]]</strong><p>[[ message.text ]]</p></div>
@@ -340,32 +340,39 @@
                         </ul>
                         <p v-if="reviewedChanges.limited" class="change-notice">File capture was incomplete for this turn.</p>
                     </section>
-                    <footer v-if="linkedTask || !chat.is_example" class="conversation-footer">
-                        <div v-if="linkedTask" class="conversation-task">
-                            <button type="button" class="task-reference" :title="linkedTask.title" @click="editTask(linkedTask)">
-                                <svg class="icon" aria-hidden="true"><use href="#list"></use></svg>
-                                <span class="truncate">[[ linkedTask.title ]]</span>
-                                <span class="status-pill static-pill" :data-status="linkedTask.status">
-                                    <span class="pill-dot"></span>[[ statusLabel(linkedTask.status) ]]
-                                </span>
-                            </button>
-                            <button type="button" class="secondary-button" @click="returnToTaskList">To-do list</button>
-                        </div>
-                        <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
-                            <textarea v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
-                                      :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
-                                      :disabled="chat.state === 'running'" @keydown.enter.exact.prevent="sendMessage()"></textarea>
-                            <button class="primary-button send-button" aria-label="Send message" type="submit"
-                                    :disabled="!reply.trim() || sending || chat.state === 'running'">
-                                <svg class="icon"><use href="#send"></use></svg>
-                            </button>
-                        </form>
-                        <p v-if="!chat.is_example" class="conversation-model">
-                            <strong><svg class="icon" aria-hidden="true"><use href="#spark"></use></svg>[[ providerLabel(chat.provider) ]]</strong>
-                            <span class="conversation-model-id">[[ chat.model || 'Default model' ]]</span>
-                            <span>[[ chatEffortLabel ]]</span>
-                        </p>
-                    </footer>
+                    <div class="conversation-controls">
+                        <button v-if="showJumpToBottom" class="secondary-button jump-to-bottom" type="button"
+                                aria-label="Jump to bottom" title="Jump to bottom" @click="jumpToBottom">
+                            <svg class="icon" aria-hidden="true"><use href="#down"></use></svg>
+                        </button>
+                        <footer v-if="linkedTask || !chat.is_example" class="conversation-footer">
+                            <div v-if="linkedTask" class="conversation-task">
+                                <button type="button" class="task-reference" :title="linkedTask.title" @click="editTask(linkedTask)">
+                                    <svg class="icon" aria-hidden="true"><use href="#list"></use></svg>
+                                    <span class="truncate">[[ linkedTask.title ]]</span>
+                                    <span class="status-pill static-pill" :data-status="linkedTask.status">
+                                        <span class="pill-dot"></span>[[ statusLabel(linkedTask.status) ]]
+                                    </span>
+                                </button>
+                                <button type="button" class="secondary-button" @click="returnToTaskList">To-do list</button>
+                            </div>
+                            <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
+                                <textarea ref="composerInput" v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
+                                          :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
+                                          :disabled="chat.state === 'running'" @keydown.enter.exact.prevent="sendMessage()"></textarea>
+                                <button class="primary-button send-button" aria-label="Send message" type="submit"
+                                        :disabled="!reply.trim() || sending || chat.state === 'running'">
+                                    <svg class="icon"><use href="#send"></use></svg>
+                                </button>
+                            </form>
+                            <p v-if="!chat.is_example" class="conversation-model">
+                                <strong><svg class="icon" aria-hidden="true"><use href="#spark"></use></svg>[[ providerLabel(chat.provider) ]]</strong>
+                                <span class="conversation-model-id">[[ chat.model || 'Default model' ]]</span>
+                                <span>[[ chatEffortLabel ]]</span>
+                            </p>
+                        </footer>
+                    </div>
+                    <div ref="chatEnd" aria-hidden="true"></div>
                 </section>
             </main>
         </div>
