@@ -23,6 +23,13 @@ def initialize_database():
     db.create_all()
     with db.engine.begin() as connection:
         inspector = inspect(connection)
+        if not any(column["name"] == "suggest_followups" for column in inspector.get_columns("llm_settings")):
+            connection.exec_driver_sql("ALTER TABLE llm_settings ADD COLUMN suggest_followups BOOLEAN NOT NULL DEFAULT 1")
+        message_columns = {column["name"] for column in inspector.get_columns("chat_message")}
+        if "suggestion" not in message_columns:
+            connection.exec_driver_sql("ALTER TABLE chat_message ADD COLUMN suggestion VARCHAR(180)")
+        if "ollama_url" not in message_columns:
+            connection.exec_driver_sql("ALTER TABLE chat_message ADD COLUMN ollama_url VARCHAR(2048)")
         if not any(column["name"] == "updated_at" for column in inspector.get_columns("task")):
             connection.exec_driver_sql("ALTER TABLE task ADD COLUMN updated_at TIMESTAMP")
         if not any(column["name"] == "unread_completion_id" for column in inspector.get_columns("codex_chat")):

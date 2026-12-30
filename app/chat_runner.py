@@ -2,7 +2,6 @@
 
 import json
 import os
-import signal
 import subprocess
 from html import escape
 from shutil import which
@@ -17,7 +16,7 @@ from sqlalchemy import update
 from . import db
 from .db_class.workspace import ChatChangeSet, ChatFileChange, ChatMessage, CodexChat, Task, utc_now
 from .file_changes import compare, snapshot
-from .llm import PROVIDERS, ollama_result
+from .llm import PROVIDERS, kill_process_group, ollama_result
 
 
 def launch_turn(chat_id, executable, prompt, task_id, previous_status, ollama_url=None):
@@ -100,7 +99,7 @@ def _run_ollama(chat, base_url):
     content = message.get("content") if isinstance(message, dict) else None
     if data.get("done") is not True or not isinstance(content, str) or not content.strip():
         return "Ollama returned no completed reply. Check the model and try again."
-    db.session.add(ChatMessage(chat_id=chat_id, role="assistant", text=content))
+    db.session.add(ChatMessage(chat_id=chat_id, role="assistant", text=content, ollama_url=base_url))
     return ""
 
 
@@ -147,7 +146,7 @@ def _run_cli(chat, executable, prompt):
                 nonlocal timed_out
                 if process.poll() is None:
                     timed_out = True
-                    _kill_process(process)
+                    kill_process_group(process)
 
             timer = Timer(current_app.config["REDO_LLM_TIMEOUT"], stop_process)
             timer.daemon = True
@@ -158,7 +157,7 @@ def _run_cli(chat, executable, prompt):
             finally:
                 timer.cancel()
                 if process.poll() is None:
-                    _kill_process(process)
+                    kill_process_group(process)
 
         if timed_out:
             return f"{provider_name} reached the turn time limit. Send a follow-up to continue."
@@ -167,13 +166,6 @@ def _run_cli(chat, executable, prompt):
         stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - 3000))
         diagnostics = stderr.read().decode("utf-8", errors="replace").strip()
         return error or diagnostics[-1000:] or f"{provider_name} exited early. Check its sign-in and try again."
-
-
-def _kill_process(process):
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
 
 
 def _json_events(lines):

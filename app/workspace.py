@@ -1,5 +1,7 @@
+from functools import lru_cache
 from os import scandir
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, jsonify, request
@@ -9,6 +11,7 @@ from werkzeug.exceptions import HTTPException
 
 from . import db
 from .chat_runner import launch_turn
+from .followups import suggest_followup
 from .db_class.workspace import (
     ChatChangeSet, ChatEffort, ChatFileChange, ChatMessage, ChatModel, CodexChat,
     Project, PROJECT_COLORS, Task, TASK_STATUSES, iso_time, utc_now,
@@ -167,6 +170,10 @@ def save_llm_settings():
         abort(400, "Choose an Ollama model.")
 
     settings = llm_settings()
+    if "suggest_followups" in data:
+        if type(data["suggest_followups"]) is not bool:
+            abort(400, "Choose whether to suggest follow-ups.")
+        settings.suggest_followups = data["suggest_followups"]
     efforts = data.get("efforts", {})
     if not isinstance(efforts, dict):
         abort(400, "Provide effort levels keyed by provider.")
@@ -353,6 +360,49 @@ def _new_chat(project, title):
 @workspace_blueprint.get("/chats/<int:chat_id>")
 def read_chat(chat_id):
     return jsonify(db.get_or_404(CodexChat, chat_id).as_dict(include_messages=True))
+
+
+@lru_cache(maxsize=128)
+def _suggestion_lock(message_id):
+    return Lock()
+
+
+@workspace_blueprint.post("/chats/<int:chat_id>/messages/<int:message_id>/suggestion")
+def chat_suggestion(chat_id, message_id):
+    # Two tabs may open the same reply before the first result is cached.
+    with _suggestion_lock(message_id):
+        return jsonify(suggestion=_suggestion_for_reply(chat_id, message_id))
+
+
+def _suggestion_for_reply(chat_id, message_id):
+    chat = db.get_or_404(CodexChat, chat_id)
+    settings = llm_settings()
+    if chat.state != "idle" or not settings.suggest_followups:
+        return None
+    latest = select(ChatMessage).where(ChatMessage.chat_id == chat_id).order_by(ChatMessage.id.desc())
+    message = db.session.scalar(latest.limit(1))
+    if (not message or message.id != message_id or message.role != "assistant"
+            or not message.text.strip()):
+        return None
+    if message.suggestion:
+        return message.suggestion
+    prompt = db.session.scalar(latest.where(ChatMessage.role == "user").limit(1))
+    if not prompt:
+        return None
+    provider, model = chat.provider, chat.model
+    base_url = None
+    if provider == "ollama":
+        base_url = ollama_url(settings.ollama_url)
+        # Never automatically send saved replies to a different Ollama server.
+        if message.ollama_url != base_url:
+            return None
+    question, answer = prompt.text, message.text
+    db.session.remove()
+    suggestion = suggest_followup(provider, model, question, answer, base_url)
+    if suggestion:
+        db.session.execute(update(ChatMessage).where(ChatMessage.id == message_id).values(suggestion=suggestion))
+        db.session.commit()
+    return suggestion
 
 
 @workspace_blueprint.get("/task-completions")

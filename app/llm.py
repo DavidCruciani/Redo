@@ -2,7 +2,9 @@
 
 from contextlib import contextmanager
 import json
+import os
 from shutil import which
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Timer
@@ -37,6 +39,7 @@ def llm_settings():
     return LLMSettings(
         id=1, provider="codex", models={provider: "" for provider in PROVIDERS},
         ollama_url=current_app.config["REDO_OLLAMA_URL"],
+        suggest_followups=True,
     )
 
 
@@ -46,6 +49,7 @@ def settings_data(settings):
         "models": {provider: settings.model_for(provider) for provider in PROVIDERS},
         "efforts": {provider: settings.effort_for(provider) for provider in PROVIDERS},
         "ollama_url": settings.ollama_url,
+        "suggest_followups": settings.suggest_followups,
         "providers": [
             {
                 "id": provider, "label": label,
@@ -157,14 +161,21 @@ def available_models(provider, base_url=None):
     return models, ""
 
 
+def kill_process_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 @contextmanager
-def _catalog_process(command):
-    # Discover account models independently of the project currently open in Redo.
-    with TemporaryDirectory(prefix="redo-models-") as directory, subprocess.Popen(
+def _cli_process(command, timeout=10):
+    # Discovery runs independently of the project currently open in Redo.
+    with TemporaryDirectory(prefix="redo-cli-") as directory, subprocess.Popen(
         command, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+        stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", start_new_session=True,
     ) as process:
-        timer = Timer(10, process.kill)
+        timer = Timer(timeout, kill_process_group, (process,))
         timer.daemon = True
         timer.start()
         try:
@@ -175,7 +186,7 @@ def _catalog_process(command):
             try:
                 process.wait(timeout=1)
             except subprocess.TimeoutExpired:
-                process.kill()
+                kill_process_group(process)
                 process.wait()
 
 
@@ -192,36 +203,69 @@ def _reply(process, matches):
             continue
         if isinstance(event, dict) and matches(event):
             return event
-    raise ValueError("The CLI closed the connection before returning its model catalog.")
+    raise ValueError("The CLI closed the connection before returning a result.")
 
 
-def _codex_request(process, request_id, method, params):
-    _send(process, {"id": request_id, "method": method, "params": params})
-    result = _reply(process, lambda event: event.get("id") == request_id).get("result")
-    if not isinstance(result, dict):
-        raise ValueError(f"Codex rejected {method}.")
-    return result
+class CodexServer:
+    def __init__(self, send, receive):
+        self.send = send
+        self.receive = receive
+        self.request_id = 0
+        self.home = self.request("initialize", {
+            "clientInfo": {"name": "redo", "title": "Redo", "version": "0.1.0"},
+            "capabilities": {"experimentalApi": True},
+        }).get("codexHome")
+        self.send({"method": "initialized", "params": {}})
+
+    def event(self):
+        message = self.receive()
+        if "id" in message and "method" in message:
+            # Interactive requests must never receive silent approval.
+            self.send({"id": message["id"], "error": {
+                "code": -32601, "message": "Interactive requests are unavailable in Redo.",
+            }})
+        return message
+
+    def request(self, method, params):
+        self.request_id += 1
+        self.send({"id": self.request_id, "method": method, "params": params})
+        while True:
+            event = self.event()
+            if "method" not in event and event.get("id") == self.request_id:
+                result = event.get("result")
+                if not isinstance(result, dict):
+                    raise ValueError(f"Codex rejected {method}.")
+                return result
+
+    def pages(self, method, **params):
+        cursor = None
+        seen = set()
+        while True:
+            page = self.request(method, {**params, "cursor": cursor})
+            entries = page.get("data")
+            if not isinstance(entries, list):
+                raise ValueError("Invalid Codex page.")
+            yield entries
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return
+            if not isinstance(cursor, str) or cursor in seen:
+                raise ValueError("Invalid Codex pagination cursor.")
+            seen.add(cursor)
+
+
+@contextmanager
+def codex_server(executable, timeout=10):
+    with _cli_process([executable, "app-server"], timeout) as process:
+        yield CodexServer(lambda data: _send(process, data), lambda: _reply(process, lambda event: True))
 
 
 def _codex_models(executable):
-    with _catalog_process([executable, "app-server"]) as process:
-        _codex_request(process, 0, "initialize", {"clientInfo": {"name": "redo", "title": "Redo", "version": "0.1.0"}})
-        _send(process, {"method": "initialized", "params": {}})
-        cursor = None
-        models = {}
-        request_id = 1
-        while True:
-            page = _codex_request(process, request_id, "model/list", {
-                "limit": 50, "includeHidden": False, "cursor": cursor,
-            })
-            models.update(_model_options(page.get("data"), "model"))
-            next_cursor = page.get("nextCursor")
-            if not next_cursor:
-                return list(models.values())
-            if not isinstance(next_cursor, str) or next_cursor == cursor:
-                raise ValueError("Codex returned an invalid pagination cursor.")
-            cursor = next_cursor
-            request_id += 1
+    models = {}
+    with codex_server(executable) as server:
+        for entries in server.pages("model/list", limit=50, includeHidden=False):
+            models.update(_model_options(entries, "model"))
+    return list(models.values())
 
 
 def _claude_models(executable):
@@ -230,7 +274,7 @@ def _claude_models(executable):
         "--verbose", "--no-session-persistence", "--tools", "",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "user",
     ]
-    with _catalog_process(command) as process:
+    with _cli_process(command) as process:
         request_id = "redo-models"
         _send(process, {
             "type": "control_request", "request_id": request_id, "request": {"subtype": "initialize"},

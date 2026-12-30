@@ -93,6 +93,7 @@ class LLMSettings(db.Model):
     provider = db.Column(db.String(12), nullable=False)
     models = db.Column(db.JSON, nullable=False)
     ollama_url = db.Column(db.String(2048), nullable=False)
+    suggest_followups = db.Column(db.Boolean, nullable=False, default=True)
 
     def model_for(self, provider):
         saved = self.models.get(provider, "")
@@ -131,6 +132,8 @@ class ChatMessage(db.Model):
     chat_id = db.Column(db.Integer, db.ForeignKey("codex_chat.id"), nullable=False, index=True)
     role = db.Column(db.String(12), nullable=False)
     text = db.Column(db.Text, nullable=False)
+    suggestion = deferred(db.Column(db.String(180)))
+    ollama_url = deferred(db.Column(db.String(2048)))
 
 
 class ChatChangeSet(db.Model):

@@ -26,6 +26,14 @@ Open **LLM settings** and choose a provider, model, and effort level for new cha
 - **Claude Code** uses the [Claude Code CLI](https://code.claude.com/docs/en/headless). Sign in with `claude auth login`. Redo uses `claude` on your PATH or the executable specified by `REDO_CLAUDE_BIN`.
 - **Ollama** uses the [Ollama chat API](https://docs.ollama.com/api/chat) for text conversations. Its installed models appear when you select Ollama. The default server URL is `http://127.0.0.1:11434`.
 
+## Suggested follow-ups
+
+After a reply, select **Suggested follow-up** above the message box to put the question in your draft. Edit it and send it when ready, or dismiss it with **×**. Suggestions stay hidden while you type.
+
+This is on by default. When you view a completed chat with an empty draft, Redo uses a separate request to the chat’s provider and model. It includes up to 2,000 characters of your latest message and the last 4,000 characters of the answer. The request can count toward model usage. Redo saves the suggestion locally and reuses it when you reopen the chat. Turn it off in **LLM settings** by clearing **Suggest a follow-up question**.
+
+Codex suggestions require support for isolated, tool-free threads (tested with CLI 0.180.0). Ollama suggestions require the same server URL used for the reply, so older replies without a recorded URL are skipped. If generation fails, you can still type and send your own message.
+
 ## Run a task
 
 1. For Codex or Claude Code, create a project and use **Browse** next to **Local folder** to choose where the CLI should work.

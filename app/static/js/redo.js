@@ -68,10 +68,20 @@ Vue.createApp({
             modal: null, folderBrowser: null, busy: false, sidebarOpen: false, runningTask: null,
             savingTaskStatus: {},
             reply: '', sending: false, toastMessage: '', toastError: false, toastTimer: null,
+            followup: null, pageVisible: !document.hidden,
             showJumpToBottom: false,
         };
     },
     computed: {
+        followupMessageId() {
+            if (!this.llm?.suggest_followups || this.chat?.state !== 'idle' ||
+                this.sending || this.reply || !this.pageVisible) return null;
+            const last = this.chat.messages.at(-1);
+            return last?.role === 'assistant' && last.text.trim() ? last.id : null;
+        },
+        suggestedQuestion() {
+            return this.followupMessageId === this.followup?.id ? this.followup.text : '';
+        },
         unreadChatIds() {
             return new Set(this.unreadCompletions.map(item => item.chat_id));
         },
@@ -160,6 +170,16 @@ Vue.createApp({
         },
     },
     watch: {
+        followupMessageId(id, previous, onCleanup) {
+            if (!id || id === this.followup?.id) return;
+            const timer = window.setTimeout(() => this.loadFollowup(id), 400);
+            onCleanup(() => window.clearTimeout(timer));
+        },
+        suggestedQuestion(text) {
+            if (text && !this.showJumpToBottom) {
+                this.$nextTick(() => this.$refs.chatEnd?.scrollIntoView({ block: 'end' }));
+            }
+        },
         tab() {
             this.updatePageTitle();
         },
@@ -193,6 +213,7 @@ Vue.createApp({
         window.addEventListener('keydown', this.handleShortcut);
         window.addEventListener('focus', this.syncTaskCompletions);
         document.addEventListener('visibilitychange', this.syncTaskCompletions);
+        document.addEventListener('visibilitychange', this.updateVisibility);
         this.timer = window.setInterval(async () => {
             await this.poll();
             this.syncTaskCompletions();
@@ -203,6 +224,7 @@ Vue.createApp({
         window.removeEventListener('keydown', this.handleShortcut);
         window.removeEventListener('focus', this.syncTaskCompletions);
         document.removeEventListener('visibilitychange', this.syncTaskCompletions);
+        document.removeEventListener('visibilitychange', this.updateVisibility);
         window.clearInterval(this.timer);
         window.clearTimeout(this.toastTimer);
         document.title = workspaceTitle;
@@ -534,9 +556,9 @@ Vue.createApp({
             this.setModal({ type: 'search', query: '' });
         },
         openLLMSettings() {
-            const { provider, models, efforts, ollama_url } = this.llm;
+            const { provider, models, efforts, ollama_url, suggest_followups } = this.llm;
             this.setModal({
-                type: 'llm', data: { provider, models: { ...models }, efforts: { ...efforts }, ollama_url },
+                type: 'llm', data: { provider, models: { ...models }, efforts: { ...efforts }, ollama_url, suggest_followups },
                 modelOptions: [], modelNotice: '', modelError: '', modelRequest: 0,
                 loadingModels: false, customModel: false, ollamaEffortOptions: [],
                 effortError: '', effortRequest: 0, loadingEfforts: false,
@@ -748,6 +770,26 @@ Vue.createApp({
             } finally {
                 this.busy = false;
             }
+        },
+        updateVisibility() {
+            this.pageVisible = !document.hidden;
+        },
+        async loadFollowup(id) {
+            if (id !== this.followupMessageId) return;
+            this.followup = { id, text: '' };
+            const current = this.followup;
+            try {
+                const path = '/chats/' + this.chat.id + '/messages/' + id + '/suggestion';
+                const result = await request(path, 'POST');
+                if (this.followup === current) current.text = result.suggestion || '';
+            } catch {
+                // A missing suggestion should never interrupt the conversation.
+            }
+        },
+        useFollowup() {
+            if (!this.suggestedQuestion) return;
+            this.reply = this.suggestedQuestion;
+            this.$nextTick(() => this.$refs.composerInput?.focus());
         },
         async sendMessage(retry = false) {
             if (!this.chat || this.sending || this.chat.state === 'running') return;

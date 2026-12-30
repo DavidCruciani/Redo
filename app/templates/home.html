@@ -411,6 +411,16 @@
                                 </button>
                                 <button type="button" class="secondary-button" @click="returnToTaskList">To-do list</button>
                             </div>
+                            <div v-if="suggestedQuestion" class="followup">
+                                <button type="button" class="followup-question" title="Use as a draft" @click="useFollowup">
+                                    <svg class="icon" aria-hidden="true"><use href="#spark"></use></svg>
+                                    <span><strong>Suggested follow-up</strong> [[ suggestedQuestion ]]</span>
+                                    <svg class="icon" aria-hidden="true"><use href="#arrow"></use></svg>
+                                </button>
+                                <button type="button" class="icon-button" aria-label="Dismiss suggestion" @click="followup.text = ''">
+                                    <svg class="icon" aria-hidden="true"><use href="#close"></use></svg>
+                                </button>
+                            </div>
                             <form v-if="!chat.is_example" class="composer" @submit.prevent="sendMessage()">
                                 <textarea ref="composerInput" v-model="reply" rows="2" maxlength="16384" :aria-label="'Message ' + providerLabel(chat.provider)"
                                           :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
@@ -658,6 +668,13 @@
                         [[ modal.data.models[modal.data.provider] ? 'This model uses its default effort.' : 'Choose a model to see its effort options.' ]]
                     </small>
                     <small id="llm-effort-hint" v-else>Applied to new chats and task runs.</small>
+                </div>
+                <div class="folder-field">
+                    <label class="followup-setting">
+                        <input type="checkbox" v-model="modal.data.suggest_followups" aria-describedby="followup-hint">
+                        Suggest a follow-up question
+                    </label>
+                    <small id="followup-hint">Uses an extra request to the chat’s provider for the latest reply when you open a chat. Suggestions are saved for reuse.</small>
                 </div>
                 <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
                 <div class="dialog-actions">
