@@ -195,6 +195,7 @@ Vue.createApp({
                 return this.modal.id ? 'Project settings' : 'New project';
             }
             if (this.modal.type === 'task') return this.modal.id ? 'Edit task' : 'Add task';
+            if (this.modal.type === 'task-list') return 'Add multiple tasks';
             if (this.modal.type === 'task-details') return 'Task details';
             if (this.modal.type === 'delete-task') return 'Delete task?';
             if (this.modal.type === 'llm') return 'LLM settings';
@@ -676,6 +677,17 @@ Vue.createApp({
                 data: task ? { ...task } : { title: '', description: '', status: 'created', chat_id: null },
             });
         },
+        openTaskList(text = this.modal.text ?? this.modal.data.title) {
+            this.setModal({ type: 'task-list', data: this.modal.data, text });
+        },
+        pasteTaskList(event) {
+            if (this.modal.id || this.busy) return;
+            const text = event.clipboardData.getData('text/plain');
+            if (!/[\r\n]/.test(text.trim()) && !/^\s*(?:\\?[-*+]\s+)?\[[ xX]\]/.test(text)) return;
+            event.preventDefault();
+            const { value, selectionStart, selectionEnd } = event.target;
+            this.openTaskList(value.slice(0, selectionStart) + text + value.slice(selectionEnd));
+        },
         viewTask(task) {
             this.setModal({ type: 'task-details', id: task.id, data: task });
         },
@@ -870,7 +882,14 @@ Vue.createApp({
             this.busy = true;
             try {
                 const path = modal.id ? '/tasks/' + modal.id : '/projects/' + this.project.id + '/tasks';
-                await request(path, modal.id ? 'PATCH' : 'POST', modal.data);
+                let message = modal.id ? 'Task updated' : 'Task added';
+                if (modal.type === 'task-list') {
+                    const { added, skipped } = await request(path + '/bulk', 'POST', { text: modal.text });
+                    message = added + (added === 1 ? ' task added' : ' tasks added');
+                    if (skipped) message += ' · ' + skipped + ' checked ' + (skipped === 1 ? 'item' : 'items') + ' skipped';
+                } else {
+                    await request(path, modal.id ? 'PATCH' : 'POST', modal.data);
+                }
                 this.dismissDialog();
                 if (!modal.id) {
                     this.filter = '';
@@ -878,7 +897,7 @@ Vue.createApp({
                 }
                 await this.refresh();
                 if (this.chat) this.chat = await request('/chats/' + this.chat.id);
-                this.notify(modal.id ? 'Task updated' : 'Task added');
+                this.notify(message);
             } catch (error) {
                 if (this.modal === modal) modal.error = error.message;
                 else this.notify(error.message, true);

@@ -67,6 +67,12 @@ Redo connects to the running Codex app server through its local Unix socket so c
 
 The link covers local Codex projects. Cloud-only ChatGPT conversations, Claude Code and Ollama are outside this integration. Redo checks project IDs, including older assignments read from the desktop settings database, so projects can share a folder. Choosing **No link** stops discovery and project assignment for new chats. Saved conversations keep their original session IDs and can still be resumed.
 
+## Add multiple tasks
+
+Choose **Add task** and paste several lines into **Title**, or select **Add multiple tasks** to type a list. Enter one task per line, then select **Add tasks**.
+
+Redo keeps the original order, removes bullets and unchecked boxes (`- [ ]`), and skips blank lines and checked items (`- [x]` or `- [X]`). If a title exceeds 160 characters, Redo points out the line so you can fix it before any tasks are saved.
+
 ## Run a task
 
 1. For Codex or Claude Code, create a project and use **Browse** next to **Local folder** to choose where the CLI should work.

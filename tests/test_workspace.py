@@ -122,6 +122,41 @@ def test_task_responses_include_only_tasks_with_assistant_replies_across_project
     assert client.get("/responses").status_code == 200
 
 
+def test_bulk_tasks_keep_input_order_and_skip_checked_items(client):
+    project = client.post("/workspace/projects", json={"name": "Project"}).json
+    tasks_url = f"/workspace/projects/{project['id']}/tasks"
+    client.post(tasks_url, json={"title": "Existing"})
+    text = (
+        "  Plain title  \r\n\r\n"
+        "- [ ] Add title on tasks notes collapse part even if it is open\r\n"
+        "- [x] move task on multiple page is not possible\r\n"
+        "  * [X] Also done\n\\- [ ] Escaped bullet\n\\- [x] Done\n"
+        "- [ ]\n- Ordinary bullet\nKeep [x] inside a title\n"
+        "- [ ] " + "a" * 160
+    )
+    response = client.post(tasks_url + "/bulk", json={"text": text})
+    assert response.status_code == 201
+    assert response.json == {"added": 6, "skipped": 3}
+    tasks = client.get(f"/workspace?project={project['id']}").json["tasks"]
+    assert [task["title"] for task in tasks] == [
+        "Plain title", "Add title on tasks notes collapse part even if it is open",
+        "Escaped bullet", "Ordinary bullet", "Keep [x] inside a title", "a" * 160, "Existing",
+    ]
+    assert all(task["status"] == "created" and task["chat_id"] is None for task in tasks)
+
+
+def test_bulk_tasks_validate_all_lines_before_saving(client):
+    project = client.post("/workspace/projects", json={"name": "Project"}).json
+    url = f"/workspace/projects/{project['id']}/tasks/bulk"
+    checked = client.post(url, json={"text": "- [x] Done\n\n- [X] Also done"})
+    assert checked.status_code == 400
+    assert "No tasks to add" in checked.json["error"]
+    invalid = client.post(url, json={"text": "\nValid\n- [ ] " + "a" * 161})
+    assert invalid.status_code == 400
+    assert "Line 3" in invalid.json["error"]
+    assert client.get(f"/workspace?project={project['id']}").json["tasks"] == []
+
+
 def test_task_run_reuses_its_chat_and_preserves_a_manual_close(app, client, monkeypatch, tmp_path):
     app.config["REDO_CODEX_BIN"] = sys.executable
     turns = []

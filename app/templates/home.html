@@ -591,12 +591,33 @@
                     <button class="primary-button" type="submit" :disabled="busy">[[ modal.afterSave?.task ? 'Save and run' : (modal.afterSave ? 'Continue' : (modal.id ? 'Save changes' : 'Create project')) ]]</button>
                 </div>
             </form>
+            <form v-else-if="modal.type === 'task-list'" class="dialog-form" @submit.prevent="saveTask">
+                <button type="button" class="back-button" :disabled="busy"
+                        @click="setModal({ type: 'task', data: modal.data, text: modal.text })">
+                    <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>Back to single task
+                </button>
+                <label>Task titles
+                    <textarea v-model="modal.text" rows="10" required data-focus :disabled="busy"
+                              placeholder="Review the notes&#10;- [ ] Update the README&#10;- [x] Run the tests"
+                              aria-describedby="task-list-hint" @input="modal.error = ''"></textarea>
+                    <small id="task-list-hint">Enter one task per line, up to 160 characters each. Redo skips blank lines and checked items (- [x]).</small>
+                </label>
+                <p v-if="modal.error" class="form-error" role="alert">[[ modal.error ]]</p>
+                <div class="dialog-actions">
+                    <button type="button" class="secondary-button" @click="dismissDialog" :disabled="busy">Cancel</button>
+                    <button class="primary-button" type="submit" :disabled="busy">Add tasks</button>
+                </div>
+            </form>
             <form v-else-if="modal.type === 'task'" class="dialog-form" @submit.prevent="saveTask">
+                <button v-if="!modal.id" type="button" class="back-button" :disabled="busy" @click="openTaskList()">
+                    <svg class="icon" aria-hidden="true"><use href="#list"></use></svg>Add multiple tasks
+                </button>
                 <button v-if="linkedTask && modal.id === linkedTask.id" class="back-button" type="button"
                         :disabled="busy" @click="returnToTaskList">
                     <svg class="icon" aria-hidden="true"><use href="#left"></use></svg>Back to to-do list
                 </button>
-                <label>Title <input v-model="modal.data.title" required maxlength="160" placeholder="What needs to be done?" data-focus></label>
+                <label>Title <input v-model="modal.data.title" required maxlength="160" placeholder="What needs to be done?"
+                                    @paste="pasteTaskList" data-focus></label>
                 <label>Description <textarea v-model="modal.data.description" rows="10" maxlength="16000" placeholder="Details for the chat"></textarea></label>
                 <div class="form-columns">
                     <label>Status

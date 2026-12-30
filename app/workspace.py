@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from functools import lru_cache
 from os import scandir
@@ -26,6 +27,7 @@ from .llm import (
 
 workspace_blueprint = Blueprint("workspace", __name__, url_prefix="/workspace")
 DIRECTORY_LIMIT = 4096
+TASK_TITLE_LIMIT = 160
 
 
 @workspace_blueprint.before_request
@@ -379,7 +381,7 @@ def create_task(project_id):
     db.get_or_404(Project, project_id)
     data = _payload()
     task = Task(
-        project_id=project_id, title=_text(data, "title", 160, required=True),
+        project_id=project_id, title=_text(data, "title", TASK_TITLE_LIMIT, required=True),
         description=_text(data, "description", 16000),
     )
     _apply_task_fields(task, data)
@@ -388,12 +390,41 @@ def create_task(project_id):
     return jsonify(task.as_dict()), 201
 
 
+@workspace_blueprint.post("/projects/<int:project_id>/tasks/bulk")
+def create_tasks(project_id):
+    db.get_or_404(Project, project_id)
+    text = _text(_payload(), "text", 160000, trim=False)
+    titles = []
+    skipped = 0
+    for number, line in enumerate(text.splitlines(), start=1):
+        title = re.sub(r"^\\?[-*+](?:\s+|$)", "", line.strip())
+        checkbox = re.match(r"^\[([ xX])\]\s*", title)
+        if checkbox:
+            if checkbox[1].lower() == "x":
+                skipped += 1
+                continue
+            title = title[checkbox.end():]
+        if not title:
+            continue
+        if len(title) > TASK_TITLE_LIMIT:
+            abort(400, f"Line {number} exceeds {TASK_TITLE_LIMIT} characters. Shorten it and try again.")
+        titles.append(title)
+
+    if not titles:
+        abort(400, "No tasks to add. Enter a title or an unchecked item.")
+
+    # The workspace displays the newest tasks first.
+    db.session.add_all(Task(project_id=project_id, title=title) for title in reversed(titles))
+    db.session.commit()
+    return jsonify(added=len(titles), skipped=skipped), 201
+
+
 @workspace_blueprint.patch("/tasks/<int:task_id>")
 def edit_task(task_id):
     task = db.get_or_404(Task, task_id)
     data = _payload()
     if "title" in data:
-        task.title = _text(data, "title", 160, required=True)
+        task.title = _text(data, "title", TASK_TITLE_LIMIT, required=True)
     if "description" in data:
         task.description = _text(data, "description", 16000)
     _apply_task_fields(task, data)
