@@ -54,6 +54,19 @@ This is on by default. When you view a completed chat with an empty draft, Redo 
 
 Codex suggestions require support for isolated, tool-free threads (tested with CLI 0.180.0). Ollama suggestions require the same server URL used for the reply, so older replies without a recorded URL are skipped. If generation fails, you can still type and send your own message.
 
+## Link a local ChatGPT desktop project
+
+1. Use the same signed-in Codex CLI and Codex home as the desktop app. Redo uses the [Codex app server](https://learn.chatgpt.com/docs/app-server) project and thread APIs, tested with CLI 0.180.0.
+2. In **New project** or **Project settings**, choose a **ChatGPT desktop project**. Redo fills in blank name and folder fields. Check the folder where new turns will run and save.
+3. Open **Chats** to search the linked project's active local chats. Opening a desktop chat saves its text in Redo and lets you continue the same thread or link it to a task. Imported chats keep their original working folder. Attachments, tool logs and desktop file diffs stay in the desktop app.
+4. Choose **Codex** in **LLM settings** to start new shared chats or task runs. Use **Open in ChatGPT** to [open that thread on desktop](https://learn.chatgpt.com/docs/app/commands).
+
+While the Redo tab is visible, it checks the selected project and open conversation every five seconds. It also checks when you return to the tab. New messages preserve your draft and keep your place if you’re reading older replies. The refresh buttons are optional.
+
+Redo connects to the running Codex app server through its local Unix socket so connected clients can receive new chat and turn notifications. If the socket is unavailable, Redo uses a separate CLI process with the same saved history. In that case the desktop app decides when to reload the conversation. Finish a turn in one app before sending from the other.
+
+The link covers local Codex projects. Cloud-only ChatGPT conversations, Claude Code and Ollama are outside this integration. Redo checks project IDs, including older assignments read from the desktop settings database, so projects can share a folder. Choosing **No link** stops discovery and project assignment for new chats. Saved conversations keep their original session IDs and can still be resumed.
+
 ## Run a task
 
 1. For Codex or Claude Code, create a project and use **Browse** next to **Local folder** to choose where the CLI should work.

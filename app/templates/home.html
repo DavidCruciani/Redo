@@ -82,8 +82,8 @@
                         </span>
                         <svg class="icon project-caret"><use :href="project?.id === item.id ? '#down' : '#chevron'"></use></svg>
                     </button>
-                    <div v-if="project?.id === item.id && chats.length" class="sidebar-chats">
-                        <button v-for="itemChat in chats.slice(0, 5)" :key="itemChat.id" class="sidebar-chat"
+                    <div v-if="project?.id === item.id && projectChats.length" class="sidebar-chats">
+                        <button v-for="itemChat in projectChats.slice(0, 5)" :key="itemChat.id" class="sidebar-chat"
                                 :class="{ active: chat?.id === itemChat.id }" @click="openChat(itemChat.id)" :title="itemChat.title">
                             <svg class="icon"><use href="#chat"></use></svg><span class="truncate">[[ itemChat.title ]]</span>
                             <span v-if="itemChat.state === 'running'" class="connection-dot connected"></span>
@@ -91,7 +91,7 @@
                                 <span class="sr-only">Unread task result</span>
                             </span>
                         </button>
-                        <button v-if="chats.length > 5" class="sidebar-chat more-chats" @click="showTab('chats')">View all chats</button>
+                        <button v-if="projectChats.length > 5" class="sidebar-chat more-chats" @click="showTab('chats')">View all chats</button>
                     </div>
                 </div>
             </nav>
@@ -198,7 +198,7 @@
                                 <svg class="icon"><use href="#list"></use></svg><span>To-do list</span><span class="tab-count">[[ tasks.length - counts.closed ]]</span>
                             </button>
                             <button :class="{ selected: tab === 'chats' }" :aria-current="tab === 'chats' ? 'page' : null" @click="showTab('chats')">
-                                <svg class="icon"><use href="#chat"></use></svg><span>Chats</span><span class="tab-count">[[ chats.length ]]</span>
+                                <svg class="icon"><use href="#chat"></use></svg><span>Chats</span><span class="tab-count">[[ projectChats.length ]]</span>
                             </button>
                             <button :class="{ selected: tab === 'closed' }" :aria-current="tab === 'closed' ? 'page' : null" @click="showTab('closed')">
                                 <svg class="icon"><use href="#closed"></use></svg><span>Closed tasks</span><span class="tab-count">[[ counts.closed ]]</span>
@@ -317,14 +317,30 @@
                     </section>
 
                     <section v-else aria-label="Project chats">
-                        <div class="list-toolbar chats-toolbar"><h2>Project chats</h2></div>
-                        <ul v-if="chats.length" class="chat-list">
-                            <li v-for="item in chats" :key="item.id">
+                        <div class="list-toolbar chats-toolbar">
+                            <h2>Project chats</h2>
+                            <div class="list-tools">
+                                <label class="search-input">
+                                    <svg class="icon"><use href="#search"></use></svg>
+                                    <input type="search" v-model="chatQuery" placeholder="Search chats…" aria-label="Search chats">
+                                </label>
+                                <button v-if="desktopLink" class="secondary-button" :disabled="desktopLoading" @click="loadDesktopThreads()">
+                                    [[ desktopLoading ? 'Refreshing…' : 'Refresh ChatGPT' ]]
+                                </button>
+                                <button v-else class="secondary-button" @click="editProject(project)">Link ChatGPT</button>
+                            </div>
+                        </div>
+                        <p v-if="desktopError" class="form-error" role="alert">[[ desktopError ]]</p>
+                        <p v-if="openingChat" class="form-hint" role="status">Opening chat…</p>
+                        <ul v-if="visibleChats.length" class="chat-list">
+                            <li v-for="item in visibleChats" :key="item.id">
                                 <button @click="openChat(item.id)">
                                     <span class="chat-list-icon"><svg class="icon"><use href="#chat"></use></svg></span>
                                     <span class="chat-list-label">
                                         <strong class="truncate">[[ item.title ]]</strong>
                                         <span v-if="item.task_id" class="truncate">[[ taskFor(item.task_id)?.title ]]</span>
+                                        <span v-else-if="typeof item.id === 'string'" class="truncate">ChatGPT · Open to save in Redo</span>
+                                        <span v-else-if="item.codex_project_id" class="truncate">ChatGPT · Codex</span>
                                     </span>
                                     <span v-if="taskFor(item.task_id)" class="status-pill static-pill" :data-status="taskFor(item.task_id).status">
                                         <span class="pill-dot"></span>[[ statusLabel(taskFor(item.task_id).status) ]]
@@ -337,6 +353,8 @@
                                 </button>
                             </li>
                         </ul>
+                        <p v-else-if="desktopLoading" class="form-hint" role="status">Looking for ChatGPT chats…</p>
+                        <p v-else-if="chatQuery" class="form-hint">No matching chats.</p>
                         <div v-else class="empty-state">
                             <span class="empty-icon"><svg class="icon"><use href="#chat"></use></svg></span>
                             <h3>No chats yet</h3>
@@ -356,6 +374,15 @@
                             <h1>[[ chat.title ]]</h1>
                             <p v-if="chat.is_example">Example conversation</p>
                             <p v-if="chat.directory">[[ chat.directory ]]</p>
+                            <p v-if="chat.codex_thread_id" class="desktop-actions">
+                                <a class="text-button" :href="'codex://threads/' + chat.codex_thread_id">Open in ChatGPT</a>
+                                <button v-if="desktopLink && chat.codex_project_id === project.codex_project_id"
+                                        class="text-button" :disabled="openingChat || sending || chat.state === 'running'"
+                                        @click="openChat(chat.id, false)">[[ openingChat ? 'Refreshing…' : 'Refresh messages' ]]</button>
+                                <span v-if="desktopLink && chat.codex_project_id === project.codex_project_id">
+                                    [[ desktopError || 'Auto-sync on' ]]
+                                </span>
+                            </p>
                         </div>
                     </div>
                     <div ref="chatMessages" class="messages" role="log" aria-label="Chat messages" tabindex="-1">
@@ -364,10 +391,11 @@
                             <div><strong>[[ message.role === 'assistant' ? providerLabel(chat.provider) : 'You' ]]</strong><p>[[ message.text ]]</p></div>
                         </article>
                         <p v-if="chat.state === 'running'" class="running-note" role="status"><span class="spinner"></span>[[ providerLabel(chat.provider) ]] is working…</p>
+                        <p v-else-if="chat.desktop_active" class="running-note" role="status"><span class="spinner"></span>ChatGPT is working…</p>
                     </div>
                     <div v-if="chat.error" class="error-banner run-error" role="alert">
                         <strong>[[ providerLabel(chat.provider) ]] couldn’t finish this turn</strong><p>[[ chat.error ]]</p>
-                        <button class="secondary-button" :disabled="sending" @click="sendMessage(true)">Retry turn</button>
+                        <button class="secondary-button" :disabled="sending || chat.desktop_active" @click="sendMessage(true)">Retry turn</button>
                     </div>
                     <section v-if="reviewedChanges" class="changed-files" aria-labelledby="changed-files-title">
                         <div class="changed-files-heading">
@@ -426,7 +454,7 @@
                                           :placeholder="chat.state === 'running' ? providerLabel(chat.provider) + ' is working…' : 'Message ' + providerLabel(chat.provider) + '…'"
                                           :disabled="chat.state === 'running'" @keydown.enter.exact.prevent="sendMessage()"></textarea>
                                 <button class="primary-button send-button" aria-label="Send message" type="submit"
-                                        :disabled="!reply.trim() || sending || chat.state === 'running'">
+                                        :disabled="!reply.trim() || sending || chat.state === 'running' || chat.desktop_active">
                                     <svg class="icon"><use href="#send"></use></svg>
                                 </button>
                             </form>
@@ -521,6 +549,23 @@
                 </div>
             </section>
             <form v-else-if="modal.type === 'project'" class="dialog-form" @submit.prevent="saveProject">
+                <label>ChatGPT desktop project
+                    <select v-model="modal.data.codex_project_id" :disabled="modal.discovering" @change="chooseDesktopProject">
+                        <option :value="null">[[ modal.discovering ? 'Finding local projects…' : 'No link' ]]</option>
+                        <option v-if="modal.data.codex_project_id && !selectedDesktopProject" :value="modal.data.codex_project_id">
+                            [[ modal.discovering ? 'Finding linked project…' : 'Linked project unavailable' ]]
+                        </option>
+                        <option v-for="entry in modal.desktopProjects" :key="entry.id" :value="entry.id">
+                            [[ entry.name ]] [[ entry.roots.length ? ' · ' + entry.roots.join(', ') : '' ]]
+                        </option>
+                    </select>
+                    <small v-if="modal.desktopError">[[ modal.desktopError ]]</small>
+                    <small v-else-if="!modal.discovering && !modal.desktopProjects.length">No local ChatGPT projects found.</small>
+                    <small v-else>Browse local chats in Redo and start new Codex chats and task runs in this ChatGPT project.</small>
+                    <small v-if="selectedDesktopProject && modal.data.directory && !selectedDesktopProject.roots.includes(modal.data.directory)">
+                        New chats will use the different local folder shown below.
+                    </small>
+                </label>
                 <label>Name <input v-model="modal.data.name" required maxlength="100" placeholder="Project name" :data-focus="modal.afterSave ? null : ''"></label>
                 <label>Description <textarea v-model="modal.data.description" rows="4" maxlength="300" placeholder="What are you working on?"></textarea></label>
                 <div class="folder-field">

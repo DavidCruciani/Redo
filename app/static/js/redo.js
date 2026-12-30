@@ -78,6 +78,8 @@ Vue.createApp({
             statuses, openStatuses, colors, changeLabels, selectedChanges: null,
             shortcutKey: /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl',
             projects: [], project: null, tasks: [], chats: [], chat: null,
+            desktopThreads: [], desktopLoading: false, desktopError: '', desktopRequest: 0,
+            chatQuery: '', openingChat: false, desktopSyncing: false,
             responseGroups: null,
             tab: 'tasks', chatBackTab: 'chats', query: '', filter: '',
             loading: true, loadError: '', llm: null,
@@ -92,13 +94,34 @@ Vue.createApp({
     },
     computed: {
         followupMessageId() {
-            if (!this.llm?.suggest_followups || this.chat?.state !== 'idle' ||
+            if (!this.llm?.suggest_followups || this.chat?.state !== 'idle' || this.chat.desktop_active ||
                 this.sending || this.reply || !this.pageVisible) return null;
             const last = this.chat.messages.at(-1);
             return last?.role === 'assistant' && last.text.trim() ? last.id : null;
         },
         suggestedQuestion() {
             return this.followupMessageId === this.followup?.id ? this.followup.text : '';
+        },
+        desktopLink() {
+            return this.project?.codex_project_id ? this.project.id + '/' + this.project.codex_project_id : '';
+        },
+        projectChats() {
+            const desktop = new Map(this.desktopThreads.map(thread => [thread.id, thread]));
+            const local = this.chats.map(chat => {
+                const thread = desktop.get(chat.codex_thread_id);
+                if (!thread) return chat;
+                desktop.delete(thread.id);
+                return Date.parse(thread.updated_at) > Date.parse(chat.updated_at)
+                    ? { ...chat, title: thread.title, updated_at: thread.updated_at } : chat;
+            });
+            return [...local, ...desktop.values()].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+        },
+        visibleChats() {
+            const query = this.chatQuery.trim().toLowerCase();
+            return this.projectChats.filter(item => item.title.toLowerCase().includes(query));
+        },
+        selectedDesktopProject() {
+            return this.modal?.desktopProjects?.find(item => item.id === this.modal.data.codex_project_id);
         },
         unreadChatIds() {
             return new Set(this.unreadCompletions.map(item => item.chat_id));
@@ -182,7 +205,7 @@ Vue.createApp({
             const query = this.modal?.query?.trim().toLowerCase() || '';
             return [
                 ...this.tasks.map(task => ({ ...task, type: 'task' })),
-                ...this.chats.map(chat => ({ ...chat, type: 'chat' })),
+                ...this.projectChats.map(chat => ({ ...chat, type: 'chat' })),
             ].filter(item => item.title.toLowerCase().includes(query) ||
                 item.description?.toLowerCase().includes(query)).slice(0, 10);
         },
@@ -197,6 +220,15 @@ Vue.createApp({
             if (text && !this.showJumpToBottom) {
                 this.$nextTick(() => this.$refs.chatEnd?.scrollIntoView({ block: 'end' }));
             }
+        },
+        desktopLink() {
+            this.desktopThreads = [];
+            this.desktopError = '';
+            if (this.chat) this.chat.desktop_active = false;
+            this.loadDesktopThreads();
+        },
+        'project.id'() {
+            this.chatQuery = '';
         },
         tab() {
             this.updatePageTitle();
@@ -231,8 +263,11 @@ Vue.createApp({
         window.addEventListener('keydown', this.handleShortcut);
         window.addEventListener('focus', this.syncTaskCompletions);
         document.addEventListener('visibilitychange', this.syncTaskCompletions);
+        window.addEventListener('focus', this.syncDesktop);
+        document.addEventListener('visibilitychange', this.syncDesktop);
         document.addEventListener('visibilitychange', this.updateVisibility);
         this.timer = window.setInterval(async () => {
+            this.syncDesktop();
             await this.poll();
             this.syncTaskCompletions();
         }, 5000);
@@ -242,6 +277,8 @@ Vue.createApp({
         window.removeEventListener('keydown', this.handleShortcut);
         window.removeEventListener('focus', this.syncTaskCompletions);
         document.removeEventListener('visibilitychange', this.syncTaskCompletions);
+        window.removeEventListener('focus', this.syncDesktop);
+        document.removeEventListener('visibilitychange', this.syncDesktop);
         document.removeEventListener('visibilitychange', this.updateVisibility);
         window.clearInterval(this.timer);
         window.clearTimeout(this.toastTimer);
@@ -346,6 +383,7 @@ Vue.createApp({
             this.reply = '';
             this.sidebarOpen = false;
             this.writeLocation();
+            if (tab === 'chats' && !this.desktopLoading) this.loadDesktopThreads();
             if (this.showingResponses) {
                 this.loading = true;
                 this.refresh();
@@ -353,20 +391,87 @@ Vue.createApp({
             }
             window.scrollTo(0, 0);
         },
+        syncDesktop() {
+            if (!this.desktopLink || document.hidden || this.loading || this.openingChat ||
+                this.sending || this.desktopSyncing || this.showingResponses) return;
+            return this.loadDesktopThreads(true);
+        },
+        async loadDesktopThreads(background = false) {
+            const requestId = ++this.desktopRequest;
+            this.desktopSyncing = Boolean(this.desktopLink);
+            this.desktopLoading = this.desktopSyncing && !background;
+            if (!this.desktopLink) return;
+            const path = '/projects/' + this.project.id + '/codex/';
+            const chat = this.chat;
+            const navigationId = this.navigationId;
+            const syncChat = background && chat?.codex_thread_id && chat.state !== 'running' &&
+                chat.codex_project_id === this.project.codex_project_id;
+            try {
+                const result = syncChat
+                    ? await request(path + 'sync', 'POST', { chat_id: chat.id, revision: chat.desktopRevision })
+                    : { threads: await request(path + 'threads') };
+                if (requestId !== this.desktopRequest) return;
+                this.desktopThreads = result.threads;
+                this.desktopError = '';
+                if (!syncChat || navigationId !== this.navigationId || this.chat !== chat || this.sending) return;
+                if (result.unavailable) {
+                    this.desktopError = 'This chat is unavailable in the linked project. Showing the saved copy.';
+                    chat.desktop_active = false;
+                    return;
+                }
+                const followEnd = !this.showJumpToBottom && result.chat?.messages.length > chat.messages.length;
+                if (result.chat) {
+                    this.chat = result.chat;
+                    const summary = this.chats.find(item => item.id === chat.id);
+                    if (summary) Object.assign(summary, {
+                        title: result.chat.title, updated_at: result.chat.updated_at, state: result.chat.state,
+                    });
+                }
+                this.chat.desktopRevision = result.revision;
+                this.chat.desktop_active = result.active;
+                if (followEnd) this.$nextTick(() => this.$refs.chatEnd?.scrollIntoView({ block: 'end' }));
+            } catch (error) {
+                if (requestId === this.desktopRequest) this.desktopError = error.message;
+            } finally {
+                if (requestId === this.desktopRequest) {
+                    this.desktopLoading = false;
+                    this.desktopSyncing = false;
+                }
+            }
+        },
         async openChat(id, updateLocation = true) {
             const navigationId = ++this.navigationId;
+            this.openingChat = true;
             try {
-                const chat = await request('/chats/' + id);
+                const local = this.chats.find(item => item.id === id);
+                const threadId = typeof id === 'string' ? id : local?.codex_thread_id;
+                let chat;
+                if (threadId && this.desktopLink && local?.state !== 'running' &&
+                    (!local || local.codex_project_id === this.project.codex_project_id)) {
+                    try {
+                        chat = await request('/projects/' + this.project.id + '/codex/threads/' + threadId, 'POST');
+                    } catch (error) {
+                        if (!local) throw error;
+                        if (navigationId === this.navigationId) this.notify(error.message, true);
+                    }
+                    if (navigationId !== this.navigationId) return;
+                    if (chat) await this.refresh();
+                }
+                chat ??= await request('/chats/' + id);
                 if (navigationId !== this.navigationId) return;
+                if (this.chat?.id !== chat.id) {
+                    this.selectedChanges = null;
+                    this.reply = '';
+                    window.scrollTo(0, 0);
+                }
                 this.chatBackTab = this.tab;
                 this.chat = chat;
-                this.selectedChanges = null;
-                this.reply = '';
                 this.sidebarOpen = false;
                 if (updateLocation) this.writeLocation();
-                window.scrollTo(0, 0);
             } catch (error) {
                 if (navigationId === this.navigationId) this.notify(error.message, true);
+            } finally {
+                this.openingChat = false;
             }
         },
         jumpToBottom(event) {
@@ -484,11 +589,31 @@ Vue.createApp({
             if (this.folderBrowser) this.closeFolderBrowser();
             else this.dismissDialog();
         },
-        editProject(project = null, afterSave = null) {
+        async editProject(project = null, afterSave = null) {
             this.setModal({
                 type: 'project', id: project?.id, afterSave,
-                data: project ? { ...project } : { name: '', description: '', directory: '', color: 'pine' },
+                desktopProjects: [], discovering: true, desktopError: '',
+                data: project ? { ...project } : { name: '', description: '', directory: '', color: 'pine', codex_project_id: null },
             });
+            const modal = this.modal;
+            try {
+                modal.desktopProjects = await request('/codex/projects');
+            } catch (error) {
+                modal.desktopError = error.message;
+            } finally {
+                modal.discovering = false;
+            }
+        },
+        chooseDesktopProject() {
+            const selected = this.selectedDesktopProject;
+            if (!selected) return;
+            const data = this.modal.data;
+            if (!data.name.trim() || data.name === this.modal.autoName) {
+                data.name = this.modal.autoName = selected.name.slice(0, 100);
+            }
+            if (!data.directory || data.directory === this.modal.autoDirectory) {
+                data.directory = this.modal.autoDirectory = selected.roots[0] || '';
+            }
         },
         async openFolderBrowser() {
             const picker = window.webkit?.messageHandlers?.redoFolder;
@@ -825,7 +950,7 @@ Vue.createApp({
             this.$nextTick(() => this.$refs.composerInput?.focus());
         },
         async sendMessage(retry = false) {
-            if (!this.chat || this.sending || this.chat.state === 'running') return;
+            if (!this.chat || this.sending || this.chat.state === 'running' || this.chat.desktop_active) return;
             if (!retry && !this.reply.trim()) return;
             const id = this.chat.id;
             this.sending = true;
@@ -840,6 +965,7 @@ Vue.createApp({
                 }
             } catch (error) {
                 this.notify(error.message, true);
+                if (this.chat?.id === id && this.chat.codex_project_id) this.loadDesktopThreads(true);
             } finally {
                 this.sending = false;
             }

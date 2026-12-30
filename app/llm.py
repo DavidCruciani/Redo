@@ -3,15 +3,19 @@
 from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 from shutil import which
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Timer
+from time import monotonic
 from urllib.parse import urlsplit
 
 import requests
 from flask import abort, current_app
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import unix_connect
 
 from . import db
 from .db_class.workspace import LLMSettings
@@ -169,10 +173,10 @@ def kill_process_group(process):
 
 
 @contextmanager
-def _cli_process(command, timeout=10):
+def _cli_process(command, timeout=10, cwd=None):
     # Discovery runs independently of the project currently open in Redo.
     with TemporaryDirectory(prefix="redo-cli-") as directory, subprocess.Popen(
-        command, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        command, cwd=cwd or directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", start_new_session=True,
     ) as process:
         timer = Timer(timeout, kill_process_group, (process,))
@@ -255,8 +259,32 @@ class CodexServer:
 
 
 @contextmanager
-def codex_server(executable, timeout=10):
-    with _cli_process([executable, "app-server"], timeout) as process:
+def codex_server(executable, timeout=10, cwd=None, *, shared=False):
+    # Use the running desktop service for linked turns so other connected
+    # clients see its notifications. Only fall back before issuing any RPCs.
+    if shared:
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        path = home / "app-server-control" / "app-server-control.sock"
+        try:
+            socket = unix_connect(str(path), open_timeout=2, close_timeout=1, max_size=32 * 1024 * 1024)
+        except (OSError, WebSocketException):
+            socket = None
+        if socket is not None:
+            deadline = monotonic() + timeout
+
+            def receive():
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                return json.loads(socket.recv(timeout=remaining))
+
+            try:
+                with socket:
+                    yield CodexServer(lambda data: socket.send(json.dumps(data)), receive)
+            except WebSocketException as exc:
+                raise OSError("Lost the shared Codex connection.") from exc
+            return
+    with _cli_process([executable, "app-server"], timeout, cwd) as process:
         yield CodexServer(lambda data: _send(process, data), lambda: _reply(process, lambda event: True))
 
 

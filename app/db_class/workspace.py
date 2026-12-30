@@ -22,12 +22,14 @@ class Project(db.Model):
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.String(300), nullable=False, default="")
     directory = db.Column(db.Text, nullable=False, default="")
+    codex_project_id = db.Column(db.String(36))
     color = db.Column(db.String(12), nullable=False, default="pine")
 
     def as_dict(self):
         return {
             "id": self.id, "name": self.name, "description": self.description,
             "directory": self.directory, "color": self.color,
+            "codex_project_id": self.codex_project_id,
         }
 
 
@@ -37,6 +39,7 @@ class CodexChat(db.Model):
     title = db.Column(db.String(160), nullable=False)
     directory = db.Column(db.Text, nullable=False, default="")
     session_id = db.Column(db.String(36))
+    codex_project_id = db.Column(db.String(36))
     state = db.Column(db.String(12), nullable=False, default="idle")
     error = db.Column(db.Text, nullable=False, default="")
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now)
@@ -64,6 +67,8 @@ class CodexChat(db.Model):
             "task_id": self.task.id if self.task else None,
             "error": self.error, "directory": self.directory,
             "provider": self.provider, "model": self.model, "effort": self.effort,
+            "codex_thread_id": self.session_id if self.provider == "codex" else None,
+            "codex_project_id": self.codex_project_id,
         }
         if include_messages:
             data["unread_completion_id"] = self.unread_completion_id

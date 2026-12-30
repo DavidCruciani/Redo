@@ -20,6 +20,9 @@ def initialize_database():
             connection.exec_driver_sql("ALTER TABLE chat_message ADD COLUMN suggestion VARCHAR(180)")
         if "ollama_url" not in message_columns:
             connection.exec_driver_sql("ALTER TABLE chat_message ADD COLUMN ollama_url VARCHAR(2048)")
+        for table in ("project", "codex_chat"):
+            if not any(column["name"] == "codex_project_id" for column in inspector.get_columns(table)):
+                connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN codex_project_id VARCHAR(36)")
         if not any(column["name"] == "updated_at" for column in inspector.get_columns("task")):
             connection.exec_driver_sql("ALTER TABLE task ADD COLUMN updated_at TIMESTAMP")
         if not any(column["name"] == "unread_completion_id" for column in inspector.get_columns("codex_chat")):

@@ -16,7 +16,7 @@ from sqlalchemy import update
 from . import db
 from .db_class.workspace import ChatChangeSet, ChatFileChange, ChatMessage, CodexChat, Task, utc_now
 from .file_changes import compare, snapshot
-from .llm import PROVIDERS, kill_process_group, ollama_result
+from .llm import PROVIDERS, codex_server, kill_process_group, ollama_result
 
 
 def launch_turn(chat_id, executable, prompt, task_id, previous_status, ollama_url=None):
@@ -48,6 +48,8 @@ def _run_turn(app, chat_id, executable, prompt, task_id, previous_status, ollama
                     app.logger.warning("Could not capture initial files for chat %s", chat_id, exc_info=True)
             if chat.provider == "ollama":
                 error = _run_ollama(chat, ollama_url)
+            elif chat.provider == "codex" and chat.codex_project_id:
+                error = _run_desktop(chat, executable, prompt)
             else:
                 error = _run_cli(chat, executable, prompt)
         except Exception:
@@ -101,6 +103,63 @@ def _run_ollama(chat, base_url):
         return "Ollama returned no completed reply. Check the model and try again."
     db.session.add(ChatMessage(chat_id=chat_id, role="assistant", text=content, ollama_url=base_url))
     return ""
+
+
+def _run_desktop(chat, executable, prompt):
+    chat_id, title, directory = chat.id, chat.title, chat.directory
+    thread_id, project_id, effort = chat.session_id, chat.codex_project_id, chat.effort
+    options = {"cwd": directory, "approvalPolicy": "never", "sandbox": "workspace-write"}
+    if chat.model:
+        options["model"] = chat.model
+    db.session.remove()
+    try:
+        with codex_server(executable, current_app.config["REDO_LLM_TIMEOUT"], directory, shared=True) as server:
+            if thread_id:
+                result = server.request("thread/resume", {
+                    **options, "threadId": thread_id, "excludeTurns": True,
+                })
+                if result["thread"]["id"] != thread_id:
+                    return "Codex could not resume the linked chat."
+                if (result["thread"].get("status") or {}).get("type") == "active":
+                    return "ChatGPT is already working on this chat. Wait for it to finish."
+                if result.get("sandbox", {}).get("type") in ("dangerFullAccess", "externalSandbox"):
+                    return "Codex could not apply Redo’s workspace sandbox to this chat."
+            else:
+                result = server.request("thread/start", {**options, "projectId": project_id})
+                if result["thread"].get("projectId") != project_id:
+                    return "Codex could not assign the chat. Check the ChatGPT project link."
+                thread_id = str(UUID(result["thread"]["id"]))
+                _record_session(chat_id, thread_id)
+                server.request("thread/name/set", {"threadId": thread_id, "name": title})
+
+            params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}]}
+            if effort is not None:
+                params["effort"] = effort
+            turn_id = server.request("turn/start", params)["turn"]["id"]
+            while True:
+                try:
+                    event = server.event()
+                except TimeoutError:
+                    # The shared service outlives this connection. Stop only our turn.
+                    server.send({"id": "interrupt", "method": "turn/interrupt",
+                                 "params": {"threadId": thread_id, "turnId": turn_id}})
+                    return "Codex reached the turn time limit. Send a follow-up to continue."
+                data = event.get("params") or {}
+                if data.get("threadId") != thread_id:
+                    continue
+                if event.get("method") == "item/completed" and data.get("turnId") == turn_id:
+                    item = data["item"]
+                    if item["type"] == "agentMessage" and item.get("text"):
+                        db.session.add(ChatMessage(chat_id=chat_id, role="assistant", text=item["text"]))
+                        db.session.commit()
+                elif event.get("method") == "turn/completed" and data["turn"]["id"] == turn_id:
+                    turn = data["turn"]
+                    if turn["status"] == "completed":
+                        return ""
+                    error = turn.get("error") or {}
+                    return (error.get("message") or "Codex stopped before finishing this turn.")[:2000]
+    except (OSError, ValueError):
+        return "Codex couldn’t complete the linked turn. Check the project, CLI and sign-in, then retry."
 
 
 def _run_cli(chat, executable, prompt):

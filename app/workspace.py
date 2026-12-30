@@ -1,3 +1,4 @@
+from datetime import datetime
 from functools import lru_cache
 from os import scandir
 from pathlib import Path
@@ -10,7 +11,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from . import db
+from . import codex_desktop, db
 from .chat_runner import launch_turn
 from .followups import suggest_followup
 from .db_class.workspace import (
@@ -248,10 +249,129 @@ def save_project(project_id=None):
         abort(400, "Choose a project color.")
 
     project = Project() if project_id is None else db.get_or_404(Project, project_id)
+    if "codex_project_id" in data:
+        selected = data["codex_project_id"]
+        if selected is not None and selected != project.codex_project_id:
+            selected = _text(data, "codex_project_id", 36, required=True)
+            with codex_desktop.desktop() as server:
+                if not any(item["id"] == selected for item in codex_desktop.projects(server)):
+                    abort(400, "Choose an available ChatGPT project.")
+        project.codex_project_id = selected
     project.name, project.description, project.directory, project.color = name, description, directory, color
     db.session.add(project)
     db.session.commit()
     return jsonify(project.as_dict()), 201 if project_id is None else 200
+
+
+@workspace_blueprint.get("/codex/projects")
+def desktop_projects():
+    with codex_desktop.desktop() as server:
+        return jsonify(codex_desktop.projects(server))
+
+
+def _linked_project(project_id):
+    project = db.get_or_404(Project, project_id)
+    if not project.codex_project_id:
+        abort(409, "Link a ChatGPT project in project settings first.")
+    return project
+
+
+@workspace_blueprint.get("/projects/<int:project_id>/codex/threads")
+def desktop_threads(project_id):
+    project = _linked_project(project_id)
+    with codex_desktop.desktop() as server:
+        threads = codex_desktop.threads(server, project.codex_project_id)
+    return jsonify(list(threads.values()))
+
+
+@workspace_blueprint.post("/projects/<int:project_id>/codex/sync")
+def sync_desktop(project_id):
+    data = _payload()
+    linked_id = _linked_project(project_id).codex_project_id
+    chat_id = data.get("chat_id")
+    if type(chat_id) is not int:
+        abort(400, "Choose a linked chat.")
+    chat = db.get_or_404(CodexChat, chat_id)
+    if (chat.project_id != project_id or chat.codex_project_id != linked_id
+            or chat.provider != "codex" or not chat.session_id):
+        abort(409, "This chat is no longer linked to that project.")
+    thread_id = chat.session_id
+    with codex_desktop.desktop() as server:
+        threads = codex_desktop.threads(server, linked_id)
+        result = {"threads": list(threads.values())}
+        thread = threads.get(thread_id)
+        if not thread:
+            return jsonify(**result, unavailable=True)
+        if chat.state == "running":
+            return jsonify(**result, chat=chat.as_dict(include_messages=True))
+        # An item revision catches multiple replies in the same second. Read it
+        # before fetching history so a concurrent append triggers another sync.
+        page = server.request("thread/turns/list", {
+            "threadId": thread_id, "limit": 1, "itemsView": "notLoaded",
+        })
+        revision = page.get("itemsRevision")
+        result.update(revision=revision, active=thread["active"])
+        if revision and revision == data.get("revision") and chat.title == thread["title"]:
+            return jsonify(result)
+        history = list(codex_desktop.messages(server, thread_id))
+    db.session.expire_all()
+    saved = _save_desktop_thread(project_id, linked_id, thread, history)
+    return jsonify(**result, chat=saved.as_dict(include_messages=True))
+
+
+def _desktop_history(linked_id, thread_id):
+    with codex_desktop.desktop() as server:
+        thread = codex_desktop.threads(server, linked_id, thread_id).get(thread_id)
+        if not thread:
+            abort(404, "This chat is no longer available in the linked ChatGPT project.")
+        return thread, list(codex_desktop.messages(server, thread_id))
+
+
+@workspace_blueprint.post("/projects/<int:project_id>/codex/threads/<uuid:thread_id>")
+def open_desktop_thread(project_id, thread_id):
+    linked_id = _linked_project(project_id).codex_project_id
+    thread_id = str(thread_id)
+    thread, history = _desktop_history(linked_id, thread_id)
+    chat = _save_desktop_thread(project_id, linked_id, thread, history)
+    result = chat.as_dict(include_messages=True)
+    if thread["active"]:
+        result["desktop_active"] = True
+    return jsonify(result)
+
+
+def _save_desktop_thread(project_id, linked_id, thread, history):
+    thread_id = thread["id"]
+    # Serialize concurrent opens in SQLite and recheck the link after the CLI calls.
+    claim = db.session.execute(
+        update(Project).where(Project.id == project_id, Project.codex_project_id == linked_id)
+        .values(codex_project_id=linked_id)
+    )
+    if not claim.rowcount:
+        abort(409, "The project link changed. Refresh and try again.")
+    chat = next((item for item in db.session.scalars(
+        select(CodexChat).where(CodexChat.project_id == project_id, CodexChat.session_id == thread_id)
+    ) if item.provider == "codex"), None)
+    if chat is None:
+        effort = thread["effort"]
+        chat = CodexChat(
+            project_id=project_id, directory=thread["directory"], session_id=thread_id,
+            llm=ChatModel(provider="codex", model=thread["model"],
+                          reasoning=ChatEffort(value=effort) if effort else None),
+        )
+    elif chat.state == "running":
+        abort(409, "Wait for the current Redo turn to finish.")
+
+    # Keep local message IDs intact for tasks, unread results and file diffs.
+    existing = [(message.role, message.text) for message in chat.messages]
+    if existing != history[:len(existing)]:
+        abort(409, "The chat histories differ. Redo kept its copy. Open ChatGPT to see the latest messages.")
+    chat.messages.extend(ChatMessage(role=role, text=text) for role, text in history[len(existing):])
+    chat.codex_project_id = linked_id
+    chat.title = thread["title"]
+    chat.updated_at = datetime.fromisoformat(thread["updated_at"]).replace(tzinfo=None)
+    db.session.add(chat)
+    db.session.commit()
+    return chat
 
 
 @workspace_blueprint.post("/projects/<int:project_id>/tasks")
@@ -359,6 +479,7 @@ def _new_chat(project, title):
     effort = settings.effort_for(provider)
     chat = CodexChat(
         project_id=project.id, title=title,
+        codex_project_id=project.codex_project_id if provider == "codex" else None,
         directory="" if provider == "ollama" else project.directory,
         llm=ChatModel(
             provider=provider, model=settings.model_for(provider),
@@ -457,7 +578,8 @@ def send_message(chat_id):
     if chat.state == "example":
         abort(400, "Start a new chat to run a model in this project.")
     data = _payload()
-    if data.get("retry") is True:
+    reuse_prompt = data.get("retry") is True
+    if reuse_prompt:
         if chat.state != "failed":
             abort(409, "Only failed turns can be retried.")
         last_prompt = db.session.scalar(
@@ -469,7 +591,19 @@ def send_message(chat_id):
         prompt = last_prompt.text
     else:
         prompt = _text(data, "prompt", 16384, required=True)
-    return _queue_turn(chat, chat.task, prompt, 202, retry=data.get("retry") is True)
+    if (chat.codex_project_id and chat.session_id
+            and db.session.get(Project, chat.project_id).codex_project_id == chat.codex_project_id):
+        # A user may have continued the thread on desktop while Redo stayed open.
+        thread, history = _desktop_history(chat.codex_project_id, chat.session_id)
+        if thread["active"]:
+            abort(409, "ChatGPT is working on this chat. Wait for it to finish.")
+        local = [(message.role, message.text) for message in chat.messages]
+        # A retry starts a new desktop turn unless the previous prompt never reached Codex.
+        if history == local:
+            reuse_prompt = False
+        elif not (reuse_prompt and local == history + [("user", prompt)]):
+            abort(409, "This chat changed in ChatGPT. Review the latest messages before sending your draft.")
+    return _queue_turn(chat, chat.task, prompt, 202, retry=reuse_prompt)
 
 
 def _prepare_run(chat):

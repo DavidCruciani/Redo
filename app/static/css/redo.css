@@ -575,7 +575,10 @@ tbody tr:hover { background: #fcfefb; }
 }
 .empty-icon { margin: 0 auto 10px; }
 .loading-text { padding: 35px 0; color: var(--muted); }
-.chats-toolbar { margin-top: 24px; }
+.chats-toolbar { margin-top: 24px; flex-wrap: wrap; }
+.chats-toolbar .search-input { min-width: 0; }
+.chats-toolbar .secondary-button { flex: none; }
+.chats-toolbar ~ :is(.form-error, .form-hint) { margin-bottom: 12px; }
 .chat-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: white; }
 .chat-list li + li { border-top: 1px solid var(--line); }
 .chat-list :is(button, a) {
@@ -608,6 +611,8 @@ tbody tr:hover { background: #fcfefb; }
 .conversation-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .conversation-heading h1 { font-size: clamp(24px, 3.4vw, 36px); letter-spacing: -.05em; line-height: 1.16; overflow-wrap: anywhere; }
 .conversation-heading p { color: var(--muted); font-size: 12px; margin-top: 5px; overflow-wrap: anywhere; }
+.conversation-heading .desktop-actions { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--pine); }
+.desktop-actions a { color: inherit; }
 .conversation-controls {
     position: sticky;
     bottom: 12px;
@@ -793,7 +798,7 @@ tbody tr:hover { background: #fcfefb; }
 .dialog-heading h2 { font-size: 20px; letter-spacing: -.04em; font-weight: 680; }
 .dialog-form { display: grid; gap: 17px; padding: 21px var(--dialog-gutter) 24px; }
 .dialog-form > .back-button { justify-self: start; margin-bottom: 0; }
-.dialog-form > label:not(.search-input), .form-columns label, .folder-field { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
+.dialog-form > label:not(.search-input), .form-columns label, .folder-field { display: grid; min-width: 0; gap: 5px; font-size: 12px; font-weight: 650; }
 .dialog-form input:not([type="radio"]):not([type="checkbox"]), .dialog-form textarea, .dialog-form select {
     min-width: 0;
     width: 100%;
