@@ -83,7 +83,7 @@ On Linux, Redo sends a desktop notification when a task run or a follow-up in it
 
 The Redo browser tab and the **Task responses** link show how many chats have unread task results across your projects. View the finished turn in its chat to clear its count.
 
-After Codex or Claude Code changes files, open **Changed files** at the bottom of the chat and select a file to see its diff. Redo captures the before and after state of the project folder for each turn and saves the diffs with the chat. Git projects include tracked files and new files Git does not ignore.
+When Codex or Claude Code edits files, **Changed files** appears after that turn. Select a file to see its diff. Diffs saved before Redo recorded their message links are available under **Earlier file changes** near the chat heading. Redo captures the before and after state of the project folder for each turn. Git projects include tracked files and new files Git does not ignore.
 
 Run Redo as a single local process. Redo stores project tasks and chat history in SQLite. Codex uses its workspace-write sandbox, and Claude Code uses its `acceptEdits` permissions.
 

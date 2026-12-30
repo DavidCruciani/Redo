@@ -666,18 +666,18 @@ tbody tr:hover { background: #fcfefb; }
 .running-note { display: flex; align-items: center; gap: 10px; color: #466653; font-size: 13px; }
 .spinner { width: 15px; height: 15px; border: 2px solid #d5e5d7; border-top-color: #3a7451; border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.changed-files { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 11px; background: white; }
+.earlier-file-changes > summary { cursor: pointer; color: var(--pine); font-size: 13px; font-weight: 650; }
+.earlier-file-changes > .changed-files { margin-top: 10px; }
+.changed-files { border: 1px solid var(--line); border-radius: 11px; background: white; }
 .changed-files-heading, .diff-toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
     padding: 11px 13px;
 }
-.changed-files-heading h2 { display: flex; align-items: center; gap: 7px; color: var(--pine); font-size: 13px; font-weight: 680; }
+.changed-files-heading { gap: 7px; color: var(--pine); font-size: 13px; font-weight: 680; }
 .changed-files-heading .icon { width: 16px; height: 16px; }
-.changed-files-heading select, .diff-toolbar select {
+.diff-toolbar select {
     min-width: 0;
     max-width: 100%;
     min-height: 31px;
@@ -715,7 +715,7 @@ tbody tr:hover { background: #fcfefb; }
 .change-notice { padding: 9px 13px 12px; color: var(--muted); font-size: 12px; }
 .change-notice.form-error { color: #953f32; }
 .diff-panel { padding-bottom: 12px; }
-.diff-toolbar { justify-content: flex-start; }
+.diff-toolbar { gap: 8px 12px; }
 .diff-toolbar select { flex: 1; }
 .diff-viewport {
     margin: 0 13px;

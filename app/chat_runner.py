@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 import requests
 from flask import current_app
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from . import db
 from .db_class.workspace import ChatChangeSet, ChatFileChange, ChatMessage, CodexChat, Task, utc_now
@@ -69,8 +69,12 @@ def _save_changes(chat_id, directory, before):
         except (OSError, RuntimeError):
             current_app.logger.warning("Could not capture final files for chat %s", chat_id, exc_info=True)
     if changes or limited:
+        message_id = db.session.scalar(
+            select(ChatMessage.id).where(ChatMessage.chat_id == chat_id)
+            .order_by(ChatMessage.id.desc()).limit(1)
+        )
         db.session.add(ChatChangeSet(
-            chat_id=chat_id, limited=limited,
+            chat_id=chat_id, message_id=message_id, limited=limited,
             files=[ChatFileChange(**change) for change in changes],
         ))
 

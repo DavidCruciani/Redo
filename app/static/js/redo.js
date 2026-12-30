@@ -75,7 +75,7 @@ Vue.createApp({
     delimiters: ['[[', ']]'],
     data() {
         return {
-            statuses, openStatuses, colors, changeLabels, selectedChanges: null,
+            statuses, openStatuses, colors, changeLabels,
             shortcutKey: /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl',
             projects: [], project: null, tasks: [], chats: [], chat: null,
             desktopThreads: [], desktopLoading: false, desktopError: '', desktopRequest: 0,
@@ -174,9 +174,14 @@ Vue.createApp({
             const label = this.effortLabel(effort);
             return typeof effort === 'boolean' ? label : label + ' effort';
         },
-        reviewedChanges() {
-            const sets = this.chat?.change_sets || [];
-            return sets.find(set => set.id === this.selectedChanges) || sets[0];
+        changesByMessage() {
+            const groups = new Map();
+            for (const changeSet of this.chat.change_sets.slice().reverse()) {
+                const messageId = changeSet.message_id ?? null;
+                if (!groups.has(messageId)) groups.set(messageId, []);
+                groups.get(messageId).push(changeSet);
+            }
+            return groups;
         },
         effortOptions() {
             const modal = this.modal;
@@ -461,7 +466,6 @@ Vue.createApp({
                 chat ??= await request('/chats/' + id);
                 if (navigationId !== this.navigationId) return;
                 if (this.chat?.id !== chat.id) {
-                    this.selectedChanges = null;
                     this.reply = '';
                     window.scrollTo(0, 0);
                 }
@@ -547,8 +551,8 @@ Vue.createApp({
                 delete this.savingTaskStatus[task.id];
             }
         },
-        openDiff(file) {
-            this.setModal({ type: 'diff', chatId: this.chat.id, files: this.reviewedChanges.files });
+        openDiff(file, files) {
+            this.setModal({ type: 'diff', chatId: this.chat.id, files });
             this.loadDiff(file);
         },
         async loadDiff(file) {

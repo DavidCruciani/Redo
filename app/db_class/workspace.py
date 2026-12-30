@@ -144,13 +144,15 @@ class ChatMessage(db.Model):
 class ChatChangeSet(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     chat_id = db.Column(db.Integer, db.ForeignKey("codex_chat.id"), nullable=False, index=True)
+    message_id = db.Column(db.Integer, db.ForeignKey("chat_message.id"))
     created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
     limited = db.Column(db.Boolean, nullable=False, default=False)
     files = db.relationship("ChatFileChange", order_by="ChatFileChange.id", lazy="selectin")
 
     def as_dict(self):
         return {
-            "id": self.id, "created_at": iso_time(self.created_at), "limited": self.limited,
+            "id": self.id, "message_id": self.message_id,
+            "created_at": iso_time(self.created_at), "limited": self.limited,
             "files": [file.as_dict() for file in self.files],
         }
 

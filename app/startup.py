@@ -27,6 +27,10 @@ def initialize_database():
             connection.exec_driver_sql("ALTER TABLE task ADD COLUMN updated_at TIMESTAMP")
         if not any(column["name"] == "unread_completion_id" for column in inspector.get_columns("codex_chat")):
             connection.exec_driver_sql("ALTER TABLE codex_chat ADD COLUMN unread_completion_id VARCHAR(32)")
+        if not any(column["name"] == "message_id" for column in inspector.get_columns("chat_change_set")):
+            connection.exec_driver_sql(
+                "ALTER TABLE chat_change_set ADD COLUMN message_id INTEGER REFERENCES chat_message (id)"
+            )
 
 
 @contextmanager

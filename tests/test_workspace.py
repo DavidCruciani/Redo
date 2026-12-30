@@ -446,12 +446,15 @@ import json
 from pathlib import Path
 import sys
 
-if sys.stdin.read() == "First turn":
+prompt = sys.stdin.read()
+if prompt == "First turn":
     Path("source.txt").write_text("preexisting edit\\nnew answer\\n")
     Path("a new file.txt").write_text("new file\\n")
     Path("obsolete.txt").unlink()
     Path("ignored.txt").write_text("ignored\\n")
-else:
+    for text in ("Making changes", "First turn finished"):
+        print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", "text": text}}}}))
+elif prompt == "Second turn":
     Path("source.txt").write_text("preexisting edit\\nsecond answer\\n")
 print(json.dumps({{"type": "turn.completed"}}))
 """)
@@ -461,7 +464,10 @@ print(json.dumps({{"type": "turn.completed"}}))
     response = client.post(f"/workspace/projects/{project['id']}/chats", json={"prompt": "First turn"})
     assert response.status_code == 201
     url = f"/workspace/chats/{response.json['id']}"
-    first = client.get(url).json["change_sets"][0]
+    chat = client.get(url).json
+    first, = chat["change_sets"]
+    assert chat["messages"][-1]["text"] == "First turn finished"
+    assert first["message_id"] == chat["messages"][-1]["id"]
     assert not first["limited"]
     files = {file["path"]: file for file in first["files"]}
     assert {path: file["kind"] for path, file in files.items()} == {
@@ -475,9 +481,15 @@ print(json.dumps({{"type": "turn.completed"}}))
 
     response = client.post(url + "/messages", json={"prompt": "Second turn"})
     assert response.status_code == 202
-    latest, earlier = client.get(url).json["change_sets"]
-    assert earlier["id"] == first["id"]
+    chat = client.get(url).json
+    latest, earlier = chat["change_sets"]
+    assert earlier == first
+    assert chat["messages"][-1]["text"] == "Second turn"
+    assert latest["message_id"] == chat["messages"][-1]["id"]
     assert len(latest["files"]) == 1
     second_patch = client.get(f"{url}/changes/{latest['files'][0]['id']}").json["patch"]
     assert second_patch.endswith("-new answer\n+second answer")
     assert client.get(patch_url).json["patch"] == patch
+
+    assert client.post(url + "/messages", json={"prompt": "No changes"}).status_code == 202
+    assert client.get(url).json["change_sets"] == [latest, earlier]

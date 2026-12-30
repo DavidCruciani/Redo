@@ -1,4 +1,26 @@
 <!doctype html>
+{% macro changed_files(heading) %}
+    <section class="changed-files" :aria-labelledby="'changed-files-title-' + changeSet.id">
+        <h2 class="changed-files-heading" :id="'changed-files-title-' + changeSet.id">
+            <svg class="icon" aria-hidden="true"><use href="#file"></use></svg>{{ heading }}
+            <span class="tab-count">[[ changeSet.files.length ]]</span>
+        </h2>
+        <ul v-if="changeSet.files.length" class="changed-file-list">
+            <li v-for="file in changeSet.files" :key="file.id">
+                <button type="button" class="changed-file" :aria-label="'View diff for ' + file.path" @click="openDiff(file, changeSet.files)">
+                    <span class="changed-path truncate" :title="file.path">[[ file.path ]]</span>
+                    <span class="file-kind" :data-kind="file.kind">[[ changeLabels[file.kind] ]]</span>
+                    <span class="diff-counts">
+                        <span v-if="file.added" class="diff-added">+[[ file.added ]]</span>
+                        <span v-if="file.removed" class="diff-removed">−[[ file.removed ]]</span>
+                    </span>
+                    <svg class="icon" aria-hidden="true"><use href="#chevron"></use></svg>
+                </button>
+            </li>
+        </ul>
+        <p v-if="changeSet.limited" class="change-notice">File capture was incomplete for this turn.</p>
+    </section>
+{% endmacro %}
 <html lang="en">
 <head>
     <meta charset="utf-8">
@@ -385,11 +407,22 @@
                             </p>
                         </div>
                     </div>
+                    <details v-if="changesByMessage.has(null)" :key="chat.id" class="earlier-file-changes">
+                        <summary>Earlier file changes</summary>
+                        <template v-for="changeSet in changesByMessage.get(null)" :key="changeSet.id">
+                            {{ changed_files('[[ fullDate(changeSet.created_at) ]]') }}
+                        </template>
+                    </details>
                     <div ref="chatMessages" class="messages" role="log" aria-label="Chat messages" tabindex="-1">
-                        <article v-for="message in chat.messages" :key="message.id" class="message" :class="message.role">
-                            <span v-if="message.role === 'assistant'" class="message-icon"><svg class="icon"><use href="#spark"></use></svg></span>
-                            <div><strong>[[ message.role === 'assistant' ? providerLabel(chat.provider) : 'You' ]]</strong><p>[[ message.text ]]</p></div>
-                        </article>
+                        <template v-for="message in chat.messages" :key="message.id">
+                            <article class="message" :class="message.role">
+                                <span v-if="message.role === 'assistant'" class="message-icon"><svg class="icon"><use href="#spark"></use></svg></span>
+                                <div><strong>[[ message.role === 'assistant' ? providerLabel(chat.provider) : 'You' ]]</strong><p>[[ message.text ]]</p></div>
+                            </article>
+                            <template v-for="changeSet in changesByMessage.get(message.id)" :key="changeSet.id">
+                                {{ changed_files('Changed files') }}
+                            </template>
+                        </template>
                         <p v-if="chat.state === 'running'" class="running-note" role="status"><span class="spinner"></span>[[ providerLabel(chat.provider) ]] is working…</p>
                         <p v-else-if="chat.desktop_active" class="running-note" role="status"><span class="spinner"></span>ChatGPT is working…</p>
                     </div>
@@ -397,32 +430,6 @@
                         <strong>[[ providerLabel(chat.provider) ]] couldn’t finish this turn</strong><p>[[ chat.error ]]</p>
                         <button class="secondary-button" :disabled="sending || chat.desktop_active" @click="sendMessage(true)">Retry turn</button>
                     </div>
-                    <section v-if="reviewedChanges" class="changed-files" aria-labelledby="changed-files-title">
-                        <div class="changed-files-heading">
-                            <h2 id="changed-files-title">
-                                <svg class="icon"><use href="#file"></use></svg>Changed files
-                                <span class="tab-count">[[ reviewedChanges.files.length ]]</span>
-                            </h2>
-                            <select v-if="chat.change_sets.length > 1" v-model="selectedChanges" aria-label="Change history">
-                                <option :value="null">Latest changes</option>
-                                <option v-for="set in chat.change_sets.slice(1)" :key="set.id" :value="set.id">[[ fullDate(set.created_at) ]]</option>
-                            </select>
-                        </div>
-                        <ul v-if="reviewedChanges.files.length" class="changed-file-list">
-                            <li v-for="file in reviewedChanges.files" :key="file.id">
-                                <button class="changed-file" :aria-label="'View diff for ' + file.path" @click="openDiff(file)">
-                                    <span class="changed-path truncate" :title="file.path">[[ file.path ]]</span>
-                                    <span class="file-kind" :data-kind="file.kind">[[ changeLabels[file.kind] ]]</span>
-                                    <span class="diff-counts">
-                                        <span v-if="file.added" class="diff-added">+[[ file.added ]]</span>
-                                        <span v-if="file.removed" class="diff-removed">−[[ file.removed ]]</span>
-                                    </span>
-                                    <svg class="icon"><use href="#chevron"></use></svg>
-                                </button>
-                            </li>
-                        </ul>
-                        <p v-if="reviewedChanges.limited" class="change-notice">File capture was incomplete for this turn.</p>
-                    </section>
                     <div class="conversation-controls">
                         <button v-if="showJumpToBottom" class="secondary-button jump-to-bottom" type="button"
                                 aria-label="Jump to bottom" title="Jump to bottom" @click="jumpToBottom">
