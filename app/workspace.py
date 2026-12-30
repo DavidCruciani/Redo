@@ -5,6 +5,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, jsonify, request
+from flask_wtf.csrf import CSRFError, generate_csrf
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
@@ -38,6 +39,18 @@ def require_local():
 @workspace_blueprint.errorhandler(HTTPException)
 def workspace_error(error):
     return jsonify(error=error.description), error.code
+
+
+@workspace_blueprint.errorhandler(CSRFError)
+def workspace_csrf_error(error):
+    return jsonify(error=error.description, code="csrf_failed"), error.code
+
+
+@workspace_blueprint.get("/csrf-token")
+def workspace_csrf_token():
+    response = jsonify(csrf_token=generate_csrf())
+    response.cache_control.no_store = True
+    return response
 
 
 def _payload():

@@ -1,16 +1,60 @@
 import subprocess
 import sys
+from re import search
 
 import pytest
 
-from app import db
+from app import create_app, db
 from app.chat_runner import _finish_turn, _run_turn
 from app.db_class.workspace import ChatMessage, CodexChat, Project, Task
+from config import config
 
 
 @pytest.fixture(autouse=True)
 def disable_desktop_notifications(monkeypatch):
     monkeypatch.setattr("app.chat_runner.which", lambda _command: None)
+
+
+def test_chat_followup_can_refresh_a_lost_csrf_session(monkeypatch, tmp_path):
+    database_uri = f"sqlite:///{tmp_path / 'sessions.sqlite'}"
+    monkeypatch.setenv("FLASKENV", "development")
+    monkeypatch.setattr(config["development"], "SQLALCHEMY_DATABASE_URI", database_uri)
+    monkeypatch.setattr("app.workspace.launch_turn", lambda *args: None)
+    app = create_app()
+    app.config["REDO_CODEX_BIN"] = sys.executable
+    with app.app_context():
+        db.create_all()
+
+    client = app.test_client()
+    home = client.get("/")
+    page_token = search(r'name="csrf-token" content="([^"]+)"', home.text)[1]
+    headers = {"X-CSRFToken": page_token}
+    client.set_cookie("session", "another-local-app")
+    project = client.post("/workspace/projects", headers=headers, json={
+        "name": "Project", "directory": str(tmp_path),
+    })
+    assert project.status_code == 201
+    chat = client.post(f"/workspace/projects/{project.json['id']}/chats", headers=headers, json={"prompt": "First turn"})
+    assert chat.status_code == 201
+    chat_id = chat.json["id"]
+    with app.app_context():
+        _finish_turn(chat_id, None, None, "")
+
+    chat_url = f"/workspace/chats/{chat_id}"
+    followup = {"prompt": "Follow-up"}
+    client.delete_cookie(app.config["SESSION_COOKIE_NAME"])
+    rejected = client.post(chat_url + "/messages", headers=headers, json=followup)
+    assert rejected.status_code == 400
+    assert rejected.json["code"] == "csrf_failed"
+    assert client.get("/workspace/csrf-token", base_url="http://example.test").status_code == 403
+
+    refreshed = client.get("/workspace/csrf-token")
+    assert refreshed.status_code == 200
+    assert refreshed.cache_control.no_store
+    headers["X-CSRFToken"] = refreshed.json["csrf_token"]
+    assert client.post(chat_url + "/messages", headers=headers, json=followup).status_code == 202
+    messages = client.get(chat_url).json["messages"]
+    assert [message["text"] for message in messages] == ["First turn", followup["prompt"]]
 
 
 def test_folder_browser_navigates_and_saves_a_local_directory(client, tmp_path):

@@ -4,8 +4,7 @@ from flask import render_template, request, Response
 import json
 import os
 from app.utils.init_db import create_admin
-from app.db_class.workspace import CodexChat
-from sqlalchemy import inspect, update
+from app.startup import initialize_database, running_workspace
 
 
 parser = argparse.ArgumentParser()
@@ -17,23 +16,6 @@ args = parser.parse_args()
 os.environ.setdefault('FLASKENV', 'development')
 
 app = create_app()
-
-
-def initialize_database():
-    db.create_all()
-    with db.engine.begin() as connection:
-        inspector = inspect(connection)
-        if not any(column["name"] == "suggest_followups" for column in inspector.get_columns("llm_settings")):
-            connection.exec_driver_sql("ALTER TABLE llm_settings ADD COLUMN suggest_followups BOOLEAN NOT NULL DEFAULT 1")
-        message_columns = {column["name"] for column in inspector.get_columns("chat_message")}
-        if "suggestion" not in message_columns:
-            connection.exec_driver_sql("ALTER TABLE chat_message ADD COLUMN suggestion VARCHAR(180)")
-        if "ollama_url" not in message_columns:
-            connection.exec_driver_sql("ALTER TABLE chat_message ADD COLUMN ollama_url VARCHAR(2048)")
-        if not any(column["name"] == "updated_at" for column in inspector.get_columns("task")):
-            connection.exec_driver_sql("ALTER TABLE task ADD COLUMN updated_at TIMESTAMP")
-        if not any(column["name"] == "unread_completion_id" for column in inspector.get_columns("codex_chat")):
-            connection.exec_driver_sql("ALTER TABLE codex_chat ADD COLUMN unread_completion_id VARCHAR(32)")
 
 
 @app.errorhandler(404)
@@ -55,19 +37,13 @@ elif args.delete_db:
     with app.app_context():
         db.drop_all()
 else:
-    with app.app_context():
-        initialize_database()
-        db.session.execute(
-            update(CodexChat).where(CodexChat.state == "running")
-            .values(state="failed", error="Redo restarted before this turn finished.")
+    with running_workspace(app):
+        host = app.config.get("FLASK_URL")
+        app.run(
+            host=host,
+            port=app.config.get("FLASK_PORT"),
+            debug=app.debug,
+            use_debugger=app.debug and host in ("127.0.0.1", "::1", "localhost"),
+            use_reloader=False,  # Keep the process running while Codex edits project files.
         )
-        db.session.commit()
-    host = app.config.get("FLASK_URL")
-    app.run(
-        host=host,
-        port=app.config.get("FLASK_PORT"),
-        debug=app.debug,
-        use_debugger=app.debug and host in ("127.0.0.1", "::1", "localhost"),
-        use_reloader=False,  # Keep the process running while Codex edits project files.
-    )
 

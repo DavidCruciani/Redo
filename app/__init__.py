@@ -21,6 +21,7 @@ def create_app():
     app = Flask(__name__)
     config_name = os.environ.get("FLASKENV", "default")
 
+    app.config["SESSION_COOKIE_NAME"] = "redo_session"
     app.config.from_object(Config[config_name])
 
     Config[config_name].init_app(app)

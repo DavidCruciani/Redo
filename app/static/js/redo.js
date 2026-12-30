@@ -11,7 +11,8 @@ const colors = [
     { id: 'sand', label: 'Sand' },
     { id: 'lake', label: 'Lake' },
 ];
-const csrf = document.querySelector('meta[name="csrf-token"]').content;
+let csrf = document.querySelector('meta[name="csrf-token"]').content;
+let csrfRefresh = null;
 const workspaceTitle = document.title;
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const datedYear = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -41,17 +42,33 @@ async function request(path = '', method = 'GET', body) {
         headers['Content-Type'] = 'application/json';
         headers['X-CSRFToken'] = csrf;
     }
-    const response = await fetch('/workspace' + path, {
+    const options = {
         method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    let result;
-    try {
-        result = await response.json();
-    } catch {
-        throw new Error(response.status === 400 ? 'Reload Redo and try again.' : 'Redo could not load this request.');
+    };
+    let { response, result } = await fetchWorkspace(path, options);
+    if (method !== 'GET' && response.status === 400 && result.code === 'csrf_failed') {
+        if (headers['X-CSRFToken'] === csrf) {
+            csrfRefresh ??= request('/csrf-token').then(({ csrf_token }) => {
+                csrf = csrf_token;
+            }).finally(() => {
+                csrfRefresh = null;
+            });
+            await csrfRefresh;
+        }
+        headers['X-CSRFToken'] = csrf;
+        ({ response, result } = await fetchWorkspace(path, options));
     }
     if (!response.ok) throw new Error(result.error || 'Redo could not complete this request.');
     return result;
+}
+
+async function fetchWorkspace(path, options) {
+    const response = await fetch('/workspace' + path, options);
+    try {
+        return { response, result: await response.json() };
+    } catch {
+        throw new Error(response.status === 400 ? 'Reload Redo and try again.' : 'Redo could not load this request.');
+    }
 }
 
 Vue.createApp({
@@ -59,6 +76,7 @@ Vue.createApp({
     data() {
         return {
             statuses, openStatuses, colors, changeLabels, selectedChanges: null,
+            shortcutKey: /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl',
             projects: [], project: null, tasks: [], chats: [], chat: null,
             responseGroups: null,
             tab: 'tasks', chatBackTab: 'chats', query: '', filter: '',
@@ -472,7 +490,22 @@ Vue.createApp({
                 data: project ? { ...project } : { name: '', description: '', directory: '', color: 'pine' },
             });
         },
-        openFolderBrowser() {
+        async openFolderBrowser() {
+            const picker = window.webkit?.messageHandlers?.redoFolder;
+            if (picker) {
+                const modal = this.modal;
+                try {
+                    const path = await picker.postMessage(modal.data.directory);
+                    if (path && this.modal === modal) {
+                        modal.data.directory = path;
+                        modal.error = '';
+                    }
+                    return;
+                } catch {
+                    // Fall back to Redo's folder browser if the desktop picker is unavailable.
+                    if (this.modal !== modal) return;
+                }
+            }
             this.folderBrowser = { current: null, loading: false, error: '', requestId: 0, hidden: false };
             this.loadFolder(this.modal.data.directory);
         },

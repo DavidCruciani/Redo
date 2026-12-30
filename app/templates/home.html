@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Redo — Project workspace</title>
-    <link rel="icon" href="data:,">
+    <link rel="icon" href="{{ url_for('static', filename='image/redo.svg') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/redo.css') }}">
     <script defer src="{{ url_for('static', filename='js/vue.global.js') }}"></script>
     <script defer src="{{ url_for('static', filename='js/redo.js') }}"></script>
@@ -49,10 +49,10 @@
             </button>
             <div class="sidebar-actions">
                 <button class="new-chat" @click="startChat" :disabled="!project">
-                    <svg class="icon"><use href="#compose"></use></svg><span>New chat</span><kbd>⌘ J</kbd>
+                    <svg class="icon"><use href="#compose"></use></svg><span>New chat</span><kbd>[[ shortcutKey ]] J</kbd>
                 </button>
                 <button class="nav-search" @click="openSearch">
-                    <svg class="icon"><use href="#search"></use></svg><span>Search workspace</span><kbd>⌘ K</kbd>
+                    <svg class="icon"><use href="#search"></use></svg><span>Search workspace</span><kbd>[[ shortcutKey ]] K</kbd>
                 </button>
                 <a class="nav-search" href="{{ url_for('home.responses') }}" :aria-current="showingResponses ? 'page' : null"
                    @click.left.exact.prevent="showTab('responses')">

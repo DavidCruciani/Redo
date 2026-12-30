@@ -2,15 +2,35 @@
 
 Redo is a local workspace for organizing project tasks and running them with Codex, Claude Code, or Ollama. Each project has a **To-do list** and a **Chats** tab. Tasks show their creation date, current status, and linked chat.
 
-## Run locally
+## Set up Redo
 
-Create a Python virtual environment, install the dependencies, and start Redo.
+Create a Python virtual environment and install the dependencies. Keep your existing `config.py` if you already use Redo.
 
 ```bash
 python3 -m venv env
 source env/bin/activate
 pip install -r requirements.txt
-cp config.py.default config.py
+cp -n config.py.default config.py
+```
+
+## Linux desktop app
+
+On Ubuntu or Debian, use the system Python (`/usr/bin/python3`) for the virtual environment. Install the desktop libraries and add Redo to your applications menu from the project directory.
+
+```bash
+sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+env/bin/python desktop.py --install
+```
+
+Open **Redo** from the applications menu or run `env/bin/python desktop.py`. The launcher uses this checkout and virtual environment. Run the install command again if you move them.
+
+Redo starts a local server on the configured port and uses your existing workspace. If you already started the browser server on that port, keep it running while using the desktop window. Closing the window leaves that server alone. When the desktop app starts its own server, closing the window lets running turns finish before the server stops. Reopening Redo during a turn brings back the same window.
+
+Use **Browse** to choose a project folder. Press **Ctrl+J** for a new chat, **Ctrl+K** to search, **Alt+Left/Right** to navigate, and **Ctrl+Plus/Minus** to zoom. **Ctrl+0** resets zoom.
+
+## Run in a browser
+
+```bash
 python app.py
 ```
 
